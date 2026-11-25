@@ -220,6 +220,11 @@ def transform_nonleaf(stmts, start, addrs, clobbers=frozenset(), plain=None, sum
     vol = {}  # statement -> (LI, MD, live after) of its callee: the volatile registers the call may leave alone
 
     def after_call(d, m, i=None):  # what is still dirty after the call m (statement i)
+        # (scbl-nx) a conditional call (bcl: "if (cond) { ... f_X(c); }") may not run: what was dirty stays dirty.
+        # Green Hills code (Blacklist) has many; without this the next call left r1 unwritten and the callee's frame
+        # overwrote this function's saved registers.
+        if m.string[:m.start()].lstrip().startswith("if ("):
+            return set(d)
         keep = set(d) & elide if is_plain(m) else set()
         if i in vol:  # the callee neither reads nor writes these: the local is still right, the store was skipped
             li, md, _ = vol[i]

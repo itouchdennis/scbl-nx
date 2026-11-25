@@ -61,6 +61,7 @@ class Func:
         n = (end - start) // 4
         self.words = [p.word(start + 4 * i) for i in range(n)]
         self.succ, self.calls, self.exits = [], {}, {}
+        self.cond_calls = set()  # (scbl-nx) conditional calls (bcl, bclrl, bcctrl): the state after meets both paths
         self.sites = {(s - start) // 4 for s in rc.sites if start <= s < end}
         self.writes = 0
         self.callers = set()
@@ -75,6 +76,8 @@ class Func:
                 t &= 0xFFFFFFFF
                 always = op == 18 or ((w >> 21) & 0x14) == 0x14
                 if lk:
+                    if not always:
+                        self.cond_calls.add(i)
                     if a in p.import_calls or a in p.undef_calls:
                         self.calls[i] = ("import", None)
                     elif t in rc.hooks:
@@ -98,6 +101,8 @@ class Func:
                 xo = (w >> 1) & 0x3FF
                 always = ((w >> 21) & 0x14) == 0x14
                 if lk:
+                    if not always:
+                        self.cond_calls.add(i)
                     self.calls[i] = ("indirect", None)
                     self.succ.append(nxt)
                 else:
@@ -201,6 +206,8 @@ class Solver:
             s = state[i]
             call = f.calls.get(i)
             out = self.after_call(s, *call) if call else ppc2c.fp_transfer(s, w, True)
+            if call and i in f.cond_calls:
+                out &= s
             for j in f.succ[i]:
                 new = 0 if j in f.sites else (state[j] & out if reached[j] else out)
                 if not reached[j] or new != state[j]:
@@ -236,6 +243,8 @@ class Solver:
             w = f.words[n - 1]
             call = f.calls.get(n - 1)
             out = self.after_call(state[n - 1], *call) if call else ppc2c.fp_transfer(state[n - 1], w, True)
+            if call and n - 1 in f.cond_calls:
+                out &= state[n - 1]
             site(f.end, out)
             ret &= self.after_call(out, "direct", f.end)
         return state, sites, ret
