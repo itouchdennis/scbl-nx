@@ -53,7 +53,7 @@ def _fp_written(w):
 
 class Func:
     """one function's code, branches, calls and exits"""
-    __slots__ = ("start", "end", "words", "succ", "calls", "exits", "falls", "sites", "writes", "callers")
+    __slots__ = ("start", "end", "words", "succ", "calls", "cond_calls", "exits", "falls", "sites", "writes", "callers")
 
     def __init__(self, rc, start, end):
         p = rc.p
