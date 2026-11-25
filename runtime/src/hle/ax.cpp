@@ -1194,3 +1194,81 @@ HLE(snd_core, AXSetVoiceRmtOn) {}
 HLE(snd_core, AXSetVoiceRmtIIR) {}
 HLE(snd_core, AXSetVoiceRmtIIRCoefs) {}
 HLE(snd_core, AXDecodeAdpcmData) { LOG("[ax] AXDecodeAdpcmData called (not implemented)"); }
+
+// ---------------------------------------------------------------- (scbl-nx) the older AX calls Blacklist makes
+HLE(snd_core, AXIsInit) { ret(c, 1); }
+HLE(snd_core, AXGetDroppedVoiceCount) { ret(c, 0); }
+HLE(snd_core, AXVoiceBegin) {}  // the voice calls lock on their own
+HLE(snd_core, AXVoiceEnd) {}
+// (priority, callback(vpb), userContext): AXAcquireVoiceEx's older form; the callback gets the voice only
+HLE(snd_core, AXAcquireVoice) {
+    std::lock_guard<std::mutex> lk(g_ax_mutex);
+    for (Voice& v : g_voices) {
+        if (v.acquired) continue;
+        uint32_t vpb = v.vpb;
+        v = Voice{};
+        memset(g_drc.mix[&v - g_voices], 0, sizeof g_drc.mix[0]);
+        v.vpb = vpb;
+        v.acquired = true;
+        st32(vpb + kVpbState, 0);
+        st32(vpb + kVpbPriority, arg(c, 0));
+        st32(vpb + kVpbCallback, arg(c, 1));
+        st32(vpb + kVpbCallbackEx, 0);
+        st32(vpb + kVpbUser, arg(c, 2));
+        ret(c, vpb);
+        return;
+    }
+    LOG("[ax] out of voices");
+    ret(c, 0);
+}
+HLE(snd_core, AXIsVoiceRunning) {
+    std::lock_guard<std::mutex> lk(g_ax_mutex);
+    Voice* v = voice(arg(c, 0));
+    ret(c, v && v->state == 1);
+}
+// AXRegisterFrameCallback(callback) -> the previous one: the older single frame callback, run as an app one
+HLE(snd_core, AXRegisterFrameCallback) {
+    std::lock_guard<std::mutex> lk(g_ax_mutex);
+    static uint32_t previous = 0;
+    uint32_t old = previous;
+    for (uint32_t& cb : g_app_frame_cb)
+        if (cb == old && old) { cb = 0; break; }
+    previous = arg(c, 0);
+    if (previous)
+        for (uint32_t& cb : g_app_frame_cb)
+            if (!cb) { cb = previous; break; }
+    ret(c, old);
+}
+// device volumes and remix matrices: full volume, the default downmix
+static uint16_t g_device_volume[2] = {0x8000, 0x8000};
+HLE(snd_core, AXGetDeviceVolume) {  // (device, index, u16* volume)
+    if (arg(c, 2)) st16(arg(c, 2), g_device_volume[arg(c, 0) & 1]);
+    ret(c, 0);
+}
+HLE(snd_core, AXSetDeviceVolume) { g_device_volume[arg(c, 0) & 1] = (uint16_t)arg(c, 2); ret(c, 0); }
+HLE(snd_core, AXSetDeviceRemixMatrix) { ret(c, 0); }
+// AXSetVoiceMix(vpb, AXPBMIX*): the Wii's mix layout {vol, delta} pairs: L, R, aux A L/R, aux B L/R, aux B S, S,
+// aux A S. Main, aux A and aux B go to buses 0-2 of the TV's front pair; S to its surround pair. (Layout from the
+// Wii SDK: to be checked once Blacklist plays sound.)
+HLE(snd_core, AXSetVoiceMix) {
+    std::lock_guard<std::mutex> lk(g_ax_mutex);
+    Voice* v = voice(arg(c, 0));
+    uint32_t m = arg(c, 1);
+    if (!v || !m) return;
+    auto set = [&](int ch, int bus, uint32_t at) { v->tv[ch][bus].vol = ld16(at); v->tv[ch][bus].delta = (int16_t)ld16(at + 2); };
+    set(0, 0, m + 0x00); set(1, 0, m + 0x04);
+    set(0, 1, m + 0x08); set(1, 1, m + 0x0C);
+    set(0, 2, m + 0x10); set(1, 2, m + 0x14);
+    set(2, 0, m + 0x1C); set(3, 0, m + 0x1C);
+}
+// AXSetVoiceDRCMix(vpb, AXPBDRCMIX*): the GamePad's {vol, delta} pairs, L, R first
+HLE(snd_core, AXSetVoiceDRCMix) {
+    std::lock_guard<std::mutex> lk(g_ax_mutex);
+    Voice* v = voice(arg(c, 0));
+    uint32_t m = arg(c, 1);
+    if (!v || !m) return;
+    for (int ch = 0; ch < 2; ch++) {
+        g_drc.mix[v - g_voices][ch][0].vol = ld16(m + 4 * ch);
+        g_drc.mix[v - g_voices][ch][0].delta = (int16_t)ld16(m + 4 * ch + 2);
+    }
+}

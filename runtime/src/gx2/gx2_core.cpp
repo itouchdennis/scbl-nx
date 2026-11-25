@@ -2074,3 +2074,43 @@ void gx2_ss_load(ss::Reader& r) {
     g_dl_index.clear();  // lists recorded before the load say nothing about the loaded ones
     set_active_snapshot(nullptr);
 }
+
+// ---------------------------------------------------------------- (scbl-nx) for Blacklist
+// Timestamps: every flush, draw-done and swap submits one; GX2WaitTimeStamp waits for the render thread as
+// GX2DrawDone does. What was submitted counts as retired: the game polls it, and the render thread copies what it
+// reads from guest memory when a command is queued.
+static std::atomic<uint64_t> g_ts_submitted{1};
+HLE(gx2, GX2GetLastSubmittedTimeStamp) { ret64(c, g_ts_submitted.fetch_add(1) + 1); }
+HLE(gx2, GX2GetRetiredTimeStamp) { ret64(c, g_ts_submitted.load()); }
+HLE(gx2, GX2WaitTimeStamp) {
+    BlockingScope b;
+    emit_host(OP_DRAW_DONE, {});
+    render_sync(kSyncDrawDone);
+    ret(c, 1);
+}
+// occlusion queries: everything is visible (the renderer has no queries yet)
+HLE(gx2, GX2QueryBegin) {}
+HLE(gx2, GX2QueryEnd) {}
+HLE(gx2, GX2QueryGetOcclusionResult) {  // (query, u64* samples) -> whether the result is ready
+    if (arg(c, 1)) { st32(arg(c, 1), 0); st32(arg(c, 1) + 4, 0x10000); }
+    ret(c, 1);
+}
+// copies with rectangles, MSAA resolves and depth-to-texture conversions: the whole surface, as GX2CopySurface
+static void copy_surface_now(uint32 src, uint32 src_mip, uint32 src_slice, uint32 dst, uint32 dst_mip, uint32 dst_slice) {
+    std::vector<uint32> p;
+    put_struct(p, src, kSurfaceWords);
+    p.insert(p.end(), {src_mip, src_slice});
+    put_struct(p, dst, kSurfaceWords);
+    p.insert(p.end(), {dst_mip, dst_slice});
+    emit(OP_COPY_SURFACE, p.data(), (uint32)p.size());
+    if (Recording* rec = recording(); !rec || !rec->start) {
+        BlockingScope b;
+        render_sync(kSyncCopySurface);
+    }
+}
+// (src, srcMip, srcSlice, dst, dstMip, dstSlice, numRects, srcRects, dstPoints)
+HLE(gx2, GX2CopySurfaceEx) { copy_surface_now(arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4), arg(c, 5)); }
+// (colorBuffer, dstSurface, dstMip, dstSlice): the color buffer's surface is at its start
+HLE(gx2, GX2ResolveAAColorBuffer) { copy_surface_now(arg(c, 0), 0, 0, arg(c, 1), arg(c, 2), arg(c, 3)); }
+// (depthBuffer, dstSurface, dstMip, dstSlice)
+HLE(gx2, GX2ConvertDepthBufferToTextureSurface) { copy_surface_now(arg(c, 0), 0, 0, arg(c, 1), arg(c, 2), arg(c, 3)); }
