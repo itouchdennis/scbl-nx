@@ -153,6 +153,9 @@ enum WaitKind : uint8_t { W_NONE, W_MUTEX, W_EVENT, W_MSG_SEND, W_MSG_RECV, W_SL
 
 // core from an affinity mask (bit0 = core 0, bit1 = core 1, bit2 = core 2); fallback if none set
 static uint32_t core_from_affinity(uint32_t mask, uint32_t fallback) {
+    // (scbl-nx) a test: SCBL_ONE_CORE=1 puts every guest thread on core 1, so no two of them run at once
+    static const bool one_core = getenv("SCBL_ONE_CORE") && *getenv("SCBL_ONE_CORE") == '1';
+    if (one_core) return 1;
     mask &= 7;
     if (!mask || mask == 7) return fallback;
     return (uint32_t)__builtin_ctz(mask);

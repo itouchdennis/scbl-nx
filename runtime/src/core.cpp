@@ -435,6 +435,19 @@ extern "C" void ppc_unimplemented(Cpu* c, uint32_t addr, uint32_t insn) {
 }
 
 extern "C" void ppc_trap(Cpu* c, uint32_t addr) {
+    // (scbl-nx) every register and the guest call chain, for the game's asserts
+    for (int i = 0; i < 32; i += 4)
+        LOG("[trap] r%-2d %08X %08X %08X %08X", i, c->r[i], c->r[i + 1], c->r[i + 2], c->r[i + 3]);
+    char chain[256];
+    int n = snprintf(chain, sizeof chain, "[trap] calls: %08X", c->lr);
+    for (uint32_t sp = c->r[1], k = 0; k < 10 && sp >= 0x10000; k++) {
+        uint32_t prev = ld32(sp);
+        if (!prev || prev <= sp) break;
+        n += snprintf(chain + n, sizeof chain - n, " <- %08X", ld32(prev + 4));
+        sp = prev;
+    }
+    LOG("%s", chain);
+    log_flush();
     fatal("guest trap at %08X (lr=%08X r3=%08X)", addr, c->lr, c->r[3]);
 }
 

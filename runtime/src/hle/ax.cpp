@@ -940,7 +940,7 @@ HLE(snd_core, AXAcquireVoiceEx) {
     // (priority, callbackEx, userParam)
     std::lock_guard<std::mutex> lk(g_ax_mutex);
     for (Voice& v : g_voices) {
-        if (v.acquired) continue;
+        if (v.acquired || !v.vpb) continue;  // (scbl-nx) only the voices AXInit made: past them, none is free
         uint32_t vpb = v.vpb;
         v = Voice{};
         memset(g_drc.mix[&v - g_voices], 0, sizeof g_drc.mix[0]);
@@ -1196,7 +1196,7 @@ HLE(snd_core, AXSetVoiceRmtIIRCoefs) {}
 HLE(snd_core, AXDecodeAdpcmData) { LOG("[ax] AXDecodeAdpcmData called (not implemented)"); }
 
 // ---------------------------------------------------------------- (scbl-nx) the older AX calls Blacklist makes
-HLE(snd_core, AXIsInit) { ret(c, 1); }
+HLE(snd_core, AXIsInit) { ret(c, g_vpb_base != 0); }
 HLE(snd_core, AXGetDroppedVoiceCount) { ret(c, 0); }
 HLE(snd_core, AXVoiceBegin) {}  // the voice calls lock on their own
 HLE(snd_core, AXVoiceEnd) {}
@@ -1204,7 +1204,7 @@ HLE(snd_core, AXVoiceEnd) {}
 HLE(snd_core, AXAcquireVoice) {
     std::lock_guard<std::mutex> lk(g_ax_mutex);
     for (Voice& v : g_voices) {
-        if (v.acquired) continue;
+        if (v.acquired || !v.vpb) continue;  // (scbl-nx) only the voices AXInit made: past them, none is free
         uint32_t vpb = v.vpb;
         v = Voice{};
         memset(g_drc.mix[&v - g_voices], 0, sizeof g_drc.mix[0]);
