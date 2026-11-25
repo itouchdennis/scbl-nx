@@ -22,7 +22,7 @@ import os
 import re
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-CANONICAL = "USA"
+CANONICAL = "EUR"
 
 
 class Build:
@@ -130,8 +130,8 @@ def all_builds():
 # the SHA-256 of its cking.rpx live here, next to the other builds'.
 _CANONICAL = {
     "name": CANONICAL,
-    "title_id": "0005000010143500",
-    "rpx_sha256": "c4f0ab300542e0bfc462696850534e71db2ad02288a7eb55e5a4cd4062f16153",
+    "title_id": "000500001012AC00",
+    "rpx_sha256": "824b66c778a8ee03490d9034eb424e1a08900aeaaa88cce00118b7e6145c3d57",
 }
 
 
