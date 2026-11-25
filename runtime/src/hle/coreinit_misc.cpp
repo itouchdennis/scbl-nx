@@ -345,7 +345,7 @@ HLE(coreinit, IMDisableDim) { ret(c, 0); }
 HLE(coreinit, IMEnableDim) { ret(c, 0); }
 HLE(coreinit, IMIsDimEnabled) { if (arg(c, 0)) st32(arg(c, 0), 0); ret(c, 0); }
 HLE(coreinit, ENVGetEnvironmentVariable) { if (arg(c, 1) && arg(c, 2)) st8(arg(c, 1), 0); ret(c, 1); }
-HLE(coreinit, __gh_set_errno) {}
+// __gh_set_errno: hle/scbl_coreinit.cpp
 
 HLE(coreinit, exit) { LOG("[game] exit(%d)", (int)arg(c, 0)); std::exit((int)arg(c, 0)); }
 HLE(coreinit, _Exit) { LOG("[game] _Exit(%d)", (int)arg(c, 0)); std::_Exit((int)arg(c, 0)); }

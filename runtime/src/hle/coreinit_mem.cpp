@@ -205,7 +205,7 @@ HLE(coreinit, MEMGetAllocatableSizeForExpHeapEx) {
     std::lock_guard<std::mutex> lk(g_mem_mutex);
     auto it = g_exp.find(arg(c, 0));
     int32_t a = (int32_t)arg(c, 1);
-    uint32_t r = it == g_exp.end() ? 0 : it->second->largest((uint32_t)(a < 0 ? -a : a) | 4);
+    uint32_t r = it == g_exp.end() ? 0 : it->second->largest(std::max<uint32_t>((uint32_t)(a < 0 ? -a : a), 4));
     TRACE("[mem] allocatable(heap=%08X align=%d) -> %X", arg(c, 0), a, r);
     ret(c, r);
 }
@@ -287,6 +287,70 @@ HLE(coreinit, DCStoreRange) { wwatch::hint(arg(c, 0), arg(c, 1)); }
 HLE(coreinit, DCStoreRangeNoSync) { wwatch::hint(arg(c, 0), arg(c, 1)); }
 HLE(coreinit, DCZeroRange) { memset(mem::ptr(arg(c, 0) & ~31u), 0, ((arg(c, 0) & 31) + arg(c, 1) + 31) & ~31u); }
 HLE(coreinit, OSIsAddressRangeDCValid) { ret(c, 1); }
+
+
+// ---------------------------------------------------------------- (scbl-nx) for Blacklist
+// MEMFreeToFrmHeap(heap, mode): mode bit 0 frees the head side, bit 1 the tail side (3: all)
+HLE(coreinit, MEMFreeToFrmHeap) {
+    std::lock_guard<std::mutex> lk(g_mem_mutex);
+    auto it = g_frm.find(arg(c, 0));
+    if (it == g_frm.end()) return;
+    FrmHeap* h = it->second;
+    if (arg(c, 1) & 1) h->head = h->start;
+    if (arg(c, 1) & 2) h->tail = h->end;
+}
+// MEMAllocator {const funcs*, heap, param1, param2}; funcs {alloc(allocator, size), free(allocator, block)}
+static void allocator_alloc(Cpu* c) {
+    uint32_t a = arg(c, 0);
+    uint32_t align = ld32(a + 8) ? ld32(a + 8) : 0x40;
+    ret(c, exp_alloc(ld32(a + 4), arg(c, 1), (int32_t)align));
+}
+static void allocator_free(Cpu* c) {
+    std::lock_guard<std::mutex> lk(g_mem_mutex);
+    auto it = g_exp.find(ld32(arg(c, 0) + 4));
+    if (it != g_exp.end() && arg(c, 1)) it->second->release(arg(c, 1));
+}
+HLE(coreinit, MEMInitAllocatorForDefaultHeap) {
+    static uint32_t funcs = 0;
+    if (!funcs) {
+        funcs = mem::runtime_alloc(8);
+        st32(funcs, dispatch::register_host(allocator_alloc, "MEMAllocator.alloc"));
+        st32(funcs + 4, dispatch::register_host(allocator_free, "MEMAllocator.free"));
+    }
+    uint32_t a = arg(c, 0);
+    st32(a, funcs);
+    st32(a + 4, g_default_heap);
+    st32(a + 8, 0x40);
+    st32(a + 12, 0);
+}
+
+// The locked cache: 16 KiB of each core's L2 the game fills by DMA (bone transforms, FastMemCpy, the audio mixer).
+// Here a plain guest buffer per core, and a DMA is a copy done at once.
+namespace {
+constexpr uint32_t kLcSize = 0x4000;
+uint32_t g_lc[3] = {};
+uint32_t g_lc_used[3] = {};
+int lc_core() { int k = threads::current_core(); return k >= 0 && k < 3 ? k : 1; }
+uint32_t lc_blocks(uint32_t n) { return n ? n : 128; }  // 32 byte blocks; 0 means 128
+}  // namespace
+HLE(coreinit, LCGetAllocatableSize) { ret(c, kLcSize - g_lc_used[lc_core()]); }
+HLE(coreinit, LCAlloc) {
+    int k = lc_core();
+    uint32_t size = (arg(c, 0) + 511) & ~511u;
+    if (!g_lc[k]) g_lc[k] = mem::runtime_alloc(kLcSize, 512);
+    if (g_lc_used[k] + size > kLcSize) { ret(c, 0); return; }
+    uint32_t p = g_lc[k] + g_lc_used[k];
+    g_lc_used[k] += size;
+    ret(c, p);
+}
+HLE(coreinit, LCDealloc) {
+    int k = lc_core();
+    if (arg(c, 0) == g_lc[k]) g_lc_used[k] = 0;  // the game frees what it took, from the start
+}
+HLE(coreinit, LCEnableDMA) { ret(c, 1); }
+HLE(coreinit, LCLoadDMABlocks) { memmove(mem::ptr(arg(c, 0)), mem::ptr(arg(c, 1)), lc_blocks(arg(c, 2)) * 32); }
+HLE(coreinit, LCStoreDMABlocks) { memmove(mem::ptr(arg(c, 0)), mem::ptr(arg(c, 1)), lc_blocks(arg(c, 2)) * 32); }
+HLE(coreinit, LCWaitDMAQueue) {}
 
 // ---------------------------------------------------------------- save states: heap bookkeeping
 #include <algorithm>

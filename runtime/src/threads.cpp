@@ -2478,3 +2478,157 @@ void threads_ss_targets(ss::Reader r) {
         t->has_target = true;
     }
 }
+
+// ---------------------------------------------------------------- (scbl-nx) for Blacklist
+// OSCreateThreadType: OSCreateThread with a thread type (app, driver, ...) as a ninth argument, on the stack
+HLE(coreinit, OSCreateThreadType) {
+    uint32_t t = arg(c, 0), entry = arg(c, 1), argc = arg(c, 2), argv = arg(c, 3), stack = arg(c, 4),
+             stack_size = arg(c, 5), prio = arg(c, 6), attr = arg(c, 7);
+    TRACE("[thread] OSCreateThreadType(%08X, entry=%08X, stack=%08X+%X, prio=%d, attr=%X, type=%u)", t, entry, stack,
+          stack_size, prio, attr, ld32(c->r[1] + 8));
+    create_thread(t, entry, argc, argv, stack, stack_size, (int)prio, attr);
+    ret(c, 1);
+}
+// OSRunThread(thread, entry, argc, argv): a thread that has ended runs again from a new entry, on its old stack
+HLE(coreinit, OSRunThread) {
+    uint32_t t = arg(c, 0);
+    HostThread* old = host_thread(t);
+    if (old && !old->exited.load()) { ret(c, 0); return; }
+    uint32_t top = ld32(t + osthread::kStackBase), bottom = ld32(t + osthread::kStackEnd);
+    uint32_t prio = ld32(t + osthread::kBasePrio), attr = ld8(t + osthread::kAttr), name = ld32(t + osthread::kName);
+    HostThread* ht = create_thread(t, arg(c, 1), arg(c, 2), arg(c, 3), top, top - bottom, (int)prio, attr);
+    st32(t + osthread::kName, name);
+    ht->suspend = 0;
+    st32(t + osthread::kSuspend, 0);
+    ht->started = true;
+    start_host_thread(ht);
+    ret(c, 1);
+}
+HLE(coreinit, OSSetThreadPriority) {
+    uint32_t t = arg(c, 0);
+    int prio = (int)arg(c, 1);
+    st32(t + osthread::kBasePrio, prio);
+    st32(t + osthread::kEffPrio, prio);
+    if (HostThread* ht = host_thread(t)) ht->prio = prio;  // applies at its next schedule
+    ret(c, 1);
+}
+HLE(coreinit, OSGetThreadAffinity) { ret(c, ld32(arg(c, 0) + osthread::kAffinity) & 7); }
+HLE(coreinit, OSGetThreadName) { ret(c, ld32(arg(c, 0) + osthread::kName)); }
+HLE(coreinit, OSIsThreadTerminated) {
+    HostThread* ht = host_thread(arg(c, 0));
+    uint8_t state = ld8(arg(c, 0) + osthread::kState);
+    ret(c, (ht && ht->exited.load()) || state == osthread::NONE || state == osthread::MORIBUND);
+}
+HLE(coreinit, OSDetachThread) { st8(arg(c, 0) + osthread::kAttr, ld8(arg(c, 0) + osthread::kAttr) | 0x08); }
+HLE(coreinit, OSCancelThread) { LOG("[thread] OSCancelThread(%08X) ignored", arg(c, 0)); }
+HLE(coreinit, OSSetThreadCleanupCallback) { ret(c, 0); }  // the previous callback: none
+HLE(coreinit, OSGetDefaultThread) { ret(c, 0); }
+HLE(coreinit, OSGetStackPointer) { ret(c, c->r[1]); }
+HLE(coreinit, OSSignalEventAll) {
+    HEvent* ev = g_events.get(arg(c, 0));
+    {
+        std::lock_guard<std::mutex> lk(ev->m);
+        ev->signaled = true;
+        for (HostThread* w : ev->waiters) w->woken = true;
+        ev->waiters.clear();
+    }
+    ev->cv.notify_all();
+}
+
+// OSSemaphore {tag "sPhr", name, count, queue}: the count is the host's, mirrored at +8
+struct HSemaphore {
+    std::mutex m;
+    std::condition_variable cv;
+    int32_t count = 0;
+};
+static ObjTable<HSemaphore> g_semaphores;
+HLE(coreinit, OSInitSemaphore) {
+    uint32_t s = arg(c, 0);
+    HSemaphore* sem = g_semaphores.get(s);
+    {
+        std::lock_guard<std::mutex> lk(sem->m);
+        sem->count = (int32_t)arg(c, 1);
+    }
+    st32(s, 0x73506872);  // "sPhr"
+    st32(s + 8, arg(c, 1));
+}
+HLE(coreinit, OSInitSemaphoreEx) {
+    uint32_t s = arg(c, 0);
+    HSemaphore* sem = g_semaphores.get(s);
+    std::lock_guard<std::mutex> lk(sem->m);
+    sem->count = (int32_t)arg(c, 1);
+    st32(s, 0x73506872);
+    st32(s + 8, arg(c, 1));
+}
+HLE(coreinit, OSWaitSemaphore) {
+    uint32_t s = arg(c, 0);
+    HSemaphore* sem = g_semaphores.get(s);
+    std::unique_lock<std::mutex> lk(sem->m);
+    park_wait(lk, sem->cv, [&] { return sem->count > 0; }, W_EVENT, s);
+    int32_t prev = sem->count--;
+    st32(s + 8, (uint32_t)sem->count);
+    ret(c, (uint32_t)prev);
+}
+HLE(coreinit, OSTryWaitSemaphore) {
+    uint32_t s = arg(c, 0);
+    HSemaphore* sem = g_semaphores.get(s);
+    std::lock_guard<std::mutex> lk(sem->m);
+    int32_t prev = sem->count;
+    if (prev > 0) st32(s + 8, (uint32_t)--sem->count);
+    ret(c, (uint32_t)prev);
+}
+HLE(coreinit, OSSignalSemaphore) {
+    uint32_t s = arg(c, 0);
+    HSemaphore* sem = g_semaphores.get(s);
+    int32_t prev;
+    {
+        std::lock_guard<std::mutex> lk(sem->m);
+        prev = sem->count++;
+        st32(s + 8, (uint32_t)sem->count);
+    }
+    sem->cv.notify_all();
+    ret(c, (uint32_t)prev);
+}
+HLE(coreinit, OSGetSemaphoreCount) {
+    HSemaphore* sem = g_semaphores.get(arg(c, 0));
+    std::lock_guard<std::mutex> lk(sem->m);
+    ret(c, (uint32_t)sem->count);
+}
+
+// 64 bit atomics on big-endian guest memory; one lock keeps them atomic among themselves
+static std::mutex g_atomic64;
+static uint64_t ld64g(uint32_t a) { return ((uint64_t)ld32(a) << 32) | ld32(a + 4); }
+static void st64g(uint32_t a, uint64_t v) { st32(a, (uint32_t)(v >> 32)); st32(a + 4, (uint32_t)v); }
+HLE(coreinit, OSGetAtomic64) {
+    std::lock_guard<std::mutex> lk(g_atomic64);
+    ret64(c, ld64g(arg(c, 0)));
+}
+HLE(coreinit, OSSetAtomic64) {
+    std::lock_guard<std::mutex> lk(g_atomic64);
+    st64g(arg(c, 0), arg64(c, 5));
+}
+HLE(coreinit, OSSwapAtomic64) {
+    std::lock_guard<std::mutex> lk(g_atomic64);
+    uint64_t old = ld64g(arg(c, 0));
+    st64g(arg(c, 0), arg64(c, 5));
+    ret64(c, old);
+}
+HLE(coreinit, OSAddAtomic64) {
+    std::lock_guard<std::mutex> lk(g_atomic64);
+    uint64_t old = ld64g(arg(c, 0));
+    st64g(arg(c, 0), old + arg64(c, 5));
+    ret64(c, old);
+}
+// (ptr, compare, new, u64* old) -> whether it was swapped
+HLE(coreinit, OSCompareAndSwapAtomicEx64) {
+    std::lock_guard<std::mutex> lk(g_atomic64);
+    uint32_t p = arg(c, 0);
+    uint64_t old = ld64g(p), expect = arg64(c, 5), desired = arg64(c, 7);
+    if (c->r[9]) st64g(c->r[9], old);
+    if (old == expect) st64g(p, desired);
+    ret(c, old == expect);
+}
+
+// coroutines: no caller in Blacklist's code calls them directly; a call through a pointer says so
+HLE(coreinit, OSInitCoroutine) { LOG("[thread] OSInitCoroutine(%08X) not supported, lr=%08X", arg(c, 0), c->lr); }
+HLE(coreinit, OSSwitchCoroutine) { fatal("OSSwitchCoroutine(%08X, %08X) not supported, lr=%08X", arg(c, 0), arg(c, 1), c->lr); }

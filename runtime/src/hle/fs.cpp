@@ -3,15 +3,10 @@
 //   /vol/code/...     -> <game>/code/...
 //   /vol/meta/...     -> <game>/meta/...
 //   /vol/save/...     -> <save dir>/...
-#include "../mods/story_mail.h"
-#include "../mods/actor_model_cache.h"
-#include "../mods/game_layouts.h"
-#include "../mods/link_poses.h"
-#include "../mods/item_icons.h"
-#include "../mods/story_lyt_screen.h"
-#include "../mods/story_store.h"
-#include "../mods/save_folder_writes.h"
-#include "../platform/filesystem.h"
+#include <dirent.h>
+#include <sys/stat.h>
+#include <cstring>
+#include <filesystem>
 
 #include <atomic>
 #include <cerrno>
@@ -27,16 +22,8 @@
 #include <unordered_map>
 
 #include "../runtime.h"
-#include "../write_watch.h"
-#include "../mods/content.h"
-#include "../mods/mod_stages_files.h"
-#include "../fan_translation.h"  // (this fork)
-#include "../game_languages.h"
-#include "../rtl_text.h"
 #include "fs_problems.h"  // (this fork, #47)
 #include "save_root.h"
-#include "os_time.h"
-#include "picto_quest.h"
 
 namespace hle_fs {
 namespace {
@@ -72,11 +59,7 @@ struct OpenFile {
     FILE* f;
     std::string path;  // guest path
     std::string mode;
-    uint64_t limit = UINT64_MAX;  // the game's part of a save file with the story block (story_store.h)
-    bool story = false;           // a save file that carries the story block
     std::string host;
-    std::string final_host;       // written through `host`, a temporary file renamed over this one when closed
-    bool failed = false;          // a write failed: the temporary file never replaces final_host
 };
 struct OpenDir {
     DIR* d;
@@ -84,11 +67,6 @@ struct OpenDir {
     std::string gpath;
     uint32_t read = 0;  // entries returned so far
 };
-
-bool trace_story() {
-    static const bool on = [] { const char* e = getenv("WWHD_STORY_STORE_TRACE"); return e && *e == '1'; }();
-    return on;
-}
 
 std::mutex g_fs_mutex;
 std::unordered_map<uint32_t, OpenFile> g_files;
@@ -175,26 +153,7 @@ std::string host_path(const std::string& guest) {
 #endif
 }
 
-// Optional content mods affect read-only content access only. A content mod's file comes first, then
-// the pack of the active language source (game_languages.h: the European or Japanese pack the player
-// chose, read under the name the game asks for), then the installed game.
-std::string read_path(const std::string& guest,const std::string& mode="rb") {
-    if(const char* trace=std::getenv("WWHD_MOD_ACTOR_HEAPS");trace&&std::string(trace)=="1"&&guest.find("/mod")!=std::string::npos)LOG("[mod_actor_fs] %s mode=%s override=%s",guest.c_str(),mode.c_str(),actor_model_cache::archive_for(guest).c_str());
-    if(mode=="r"||mode=="rb")if(auto model=actor_model_cache::archive_for(guest);!model.empty())return model;
-    if(mode=="r"||mode=="rb")if(auto model=story_mail::model_override(guest);!model.empty())return model;  // the story notebook's model
-    if(mode=="r"||mode=="rb")if(auto lyt=story_lyt_screen::archive_for(guest);!lyt.empty())return lyt;  // a story layout (story_lyt_screen.h)
-    if(mode=="r"||mode=="rb")if(auto stage=mod_stages::archive_for(guest);!stage.empty())return stage;  // a mod stage (mod_stages.h)
-    auto override=mods::content::replacement(guest,mode);
-    if(!override.empty())if(const char* trace=std::getenv("WWHD_TEST_CONTENT_TRACE");trace&&std::string(trace)=="1")LOG("[content-mod] read %s -> %s",guest.c_str(),override.c_str());
-    if(override.empty()&&(mode=="r"||mode=="rb"))override=game_lang::redirect(guest);
-    if(override.empty()&&(mode=="r"||mode=="rb"))override=fan_translation::redirect(guest);  // (this fork) the PT-BR translation
-    const std::string path=override.empty()?host_path(guest):override;
-    if(mode=="r"||mode=="rb")game_layouts::note_open(guest,path);  // the game's layout art for mods (game_layouts.h)
-    if(mode=="r"||mode=="rb")link_poses::note_open(guest,path);    // Link's model for the touch buttons' poses (link_poses.h)
-    // the 2D language pack with the mod items' icons (item_icons.h), built from the file the game would read
-    if(mode=="r"||mode=="rb")if(auto icons=item_icons::pack_for(guest,path);!icons.empty())return icons;
-    return path;
-}
+std::string read_path(const std::string& guest, const std::string& = "rb") { return host_path(guest); }
 
 void make_parent_dirs(const std::string& path) {
     std::error_code ec; std::filesystem::create_directories(std::filesystem::path(path).parent_path(),ec);
@@ -209,47 +168,12 @@ void fill_stat(uint32_t out, const struct stat& st, uint64_t size = UINT64_MAX) 
     st32(out + 0x10, dir ? 0 : (uint32_t)size);
     st32(out + 0x14, dir ? 0 : (uint32_t)size);
 }
-// Quest Logs that earlier builds stamped with the time since the start instead of the date (#322,
-// os_time.h) get the file's last-modified time as their date when the game reads them, and
-// converted GameCube files stuck in Lenzo's Picto Box test get the Deluxe Picto Box (#306,
-// picto_quest.h); the game writes the result back with its next save.
-void repair_save_stamps(FILE* f, uint64_t start, uint32_t dst, size_t n) {
-    struct stat st;
-    if (fstat(fileno(f), &st) != 0) return;
-    const int64_t stamp = os_time::from_unix((int64_t)st.st_mtime);
-    for (uint32_t k = 0; k < 3; k++) {
-        const uint64_t block = (uint64_t)k * os_time::kSaveBlock;
-        if (block < start || block + os_time::kSaveBlock > start + n) continue;
-        uint8_t* data = mem::ptr(dst + (uint32_t)(block - start));
-        if (os_time::repair_save_stamp(data, stamp))
-            LOG("[save] Quest Log %u had no save date (earlier builds): using the file's date", k + 1);
-        // a GameCube file converted while Lenzo waited for the Forest Firefly (#306, picto_quest.h)
-        if (picto_quest::repair(data))
-            LOG("[save] Quest Log %u (converted GameCube save): Lenzo's test passed without the Deluxe Picto Box, "
-                "given now as in HD", k + 1);
-    }
-}
-
-// the size the game sees: a save file's story block is not part of it
-uint64_t game_size(const std::string& gpath, const std::string& hp, const struct stat& st) {
-    return !S_ISDIR(st.st_mode) && story_store::is_save_file(gpath) ? story_store::game_size(hp, (uint64_t)st.st_size)
-                                                                      : (uint64_t)st.st_size;
-}
 
 int32_t open_file(const std::string& gpath, const std::string& mode, uint32_t out_handle) {
     std::string hp = read_path(gpath,mode);
     if (mode.find_first_of("wa") != std::string::npos) make_parent_dirs(hp);
     std::string m = mode;
     if (m.find('b') == std::string::npos) m += "b";
-    // a chosen save folder (save_folder.h, often a cloud folder): the game writes a temporary file,
-    // renamed over the save when it is closed, so a cloud app never uploads half a save
-    std::string final_host;
-    if (save_folder::writes_through_temporary() && mode.find_first_of("wa+") != std::string::npos && gpath.rfind("/vol/save/", 0) == 0) {
-        final_host = hp;
-        hp += ".wwhd-part";
-        // updates and appends start from the save's contents; a failed copy fails the open
-        if (!save_folder::prepare_written(final_host, mode[0] != 'w')) return FS_ACCESS_ERROR;
-    }
     FILE* f;
     int err;
     {
@@ -262,18 +186,9 @@ int32_t open_file(const std::string& gpath, const std::string& mode, uint32_t ou
         fs_problems::open_failed(gpath, mode, err, hp);  // (this fork, #47)
         return FS_NOT_FOUND;
     }
-    const bool story = story_store::is_save_file(gpath);
-    uint64_t limit = UINT64_MAX;
-    if (story && mode.find_first_of("wa") == std::string::npos) limit = story_store::opened_for_read(gpath, hp);
-    if (story && trace_story()) LOG("[story] the game opens %s (%s)", gpath.c_str(), mode.c_str());
-    if (mode.find_first_of("wa+") == std::string::npos) {
-        const size_t slash = gpath.find_last_of('/');
-        if (!mods::content::pack_language(slash == std::string::npos ? gpath : gpath.substr(slash + 1)).empty())
-            rtl_text::language_pack_opened(hp);  // right-to-left text for an Arabic or Hebrew pack
-    }
     std::lock_guard<std::mutex> lk(g_fs_mutex);
     uint32_t h = g_next_handle++;
-    g_files[h] = {f, gpath, m, limit, story, hp, final_host};
+    g_files[h] = {f, gpath, m, hp};
     st32(out_handle, h);
     return FS_OK;
 }
@@ -297,7 +212,7 @@ int32_t stat_path(const std::string& gpath, uint32_t out) {
         fs_problems::stat_missed(gpath, err, [](const std::string& g) { return read_path(g); });  // (this fork, #47)
         return FS_NOT_FOUND;
     }
-    fill_stat(out, st, game_size(gpath, hp, st));
+    fill_stat(out, st);
     return FS_OK;
 }
 
@@ -337,33 +252,11 @@ HLE(coreinit, FSOpenFile) {
 }
 
 HLE(coreinit, FSCloseFile) {
-    std::string written_guest, written_host, final_host;
-    bool written = false, complete = true;
-    {
-        std::lock_guard<std::mutex> lk(g_fs_mutex);
-        auto it = g_files.find(arg(c, 2));
-        if (it != g_files.end()) {
-            // a temporary file is on the disk, whole, before it can replace the save
-            if (!it->second.final_host.empty()) complete = !it->second.failed && host::flush_file(it->second.f);
-            if (fclose(it->second.f) != 0) complete = false;
-            written = it->second.story && it->second.mode.find_first_of("wa+") != std::string::npos;
-            written_guest = it->second.path, written_host = it->second.host, final_host = it->second.final_host;
-            g_files.erase(it);
-        }
-    }
-    // a chosen save folder: the temporary file becomes the save (retried while a cloud app holds it;
-    // kept for the next start if that never works), outside the lock
-    if (!final_host.empty()) {
-        BlockingScope b;
-        if (!complete) save_folder::discard_written(final_host);
-        else if (save_folder::commit_written(final_host)) written_host = final_host;
-        if (!complete) written = false;  // the save is unchanged: its story block stays as it is
-    }
-    if (!written) written_guest.clear();
-    // a save file the game wrote: the story block goes after it again (story_store.h)
-    if (!written_guest.empty()) {
-        BlockingScope b;
-        story_store::written(written_guest, written_host);
+    std::lock_guard<std::mutex> lk(g_fs_mutex);
+    auto it = g_files.find(arg(c, 2));
+    if (it != g_files.end()) {
+        fclose(it->second.f);
+        g_files.erase(it);
     }
     ret(c, FS_OK);
 }
@@ -372,33 +265,11 @@ HLE(coreinit, FSReadFile) {
     uint32_t dst = arg(c, 2), size = arg(c, 3), count = arg(c, 4);
     FILE* f = file(arg(c, 5));
     if (!f || size == 0) { ret(c, 0); return; }
-    uint64_t limit = UINT64_MAX;
-    bool save_file = false;
-    {
-        std::lock_guard<std::mutex> lk(g_fs_mutex);
-        auto it = g_files.find(arg(c, 5));
-        if (it != g_files.end()) limit = it->second.limit, save_file = it->second.story;
-    }
-    const int64_t start = save_file ? host::file_tell(f) : -1;
-    if (limit != UINT64_MAX) {  // a save file's reads end at the game's part
-        const int64_t pos = host::file_tell(f);
-        const uint64_t left = pos < 0 || (uint64_t)pos >= limit ? 0 : limit - (uint64_t)pos;
-        count = (uint32_t)std::min<uint64_t>(count, left / size);
-        if (count == 0) { ret(c, 0); return; }
-    }
     size_t n;
     {
         HostFsCall call;  // the calling thread waits for the disc; others on its core run
-        // the kernel writes guest memory here: write-protected texture pages would fail the read
-        // (EFAULT) instead of faulting into the write tracker (write_watch.h)
-        wwatch::HostWrite w(dst, (uint32_t)std::min<uint64_t>((uint64_t)size * count, 0x100000000ull - dst));
         n = fread(mem::ptr(dst), 1, (size_t)size * count, f);
-        // test only: WWHD_TEST_FS_MBPS=x reads at x MB/s (slow or cold storage, e.g. a phone's first
-        // start; used for the ResMgr boot race, runtime/src/resmgr_sync.cpp)
-        static const double mbps = getenv("WWHD_TEST_FS_MBPS") ? atof(getenv("WWHD_TEST_FS_MBPS")) : 0;
-        if (mbps > 0) std::this_thread::sleep_for(std::chrono::microseconds((int64_t)(n / mbps)));
     }
-    if (start >= 0) repair_save_stamps(f, (uint64_t)start, dst, n);
     ret(c, (uint32_t)(n / size));
 }
 
@@ -411,18 +282,14 @@ HLE(coreinit, FSWriteFile) {
         HostFsCall call;
         n = fwrite(mem::ptr(src), 1, (size_t)size * count, f);
         const bool flushed = fflush(f) == 0;
-        if (n != (size_t)size * count || !flushed) {  // a full disk or an I/O error
-            std::lock_guard<std::mutex> lk(g_fs_mutex);
-            auto it = g_files.find(arg(c, 5));
-            if (it != g_files.end()) it->second.failed = true;
-        }
+        (void)flushed;
     }
     ret(c, (uint32_t)(n / size));
 }
 
 HLE(coreinit, FSSetPosFile) {
     FILE* f = file(arg(c, 2));
-    ret(c, f && host::file_seek(f,arg(c,3),SEEK_SET) == 0 ? FS_OK : FS_ACCESS_ERROR);
+    ret(c, f && fseeko(f, (off_t)arg(c, 3), SEEK_SET) == 0 ? FS_OK : FS_ACCESS_ERROR);
 }
 
 HLE(coreinit, FSGetStat) { ret(c, stat_path(mem::read_cstr(arg(c, 2)), arg(c, 3))); }
@@ -431,13 +298,7 @@ HLE(coreinit, FSGetStatFile) {
     FILE* f = file(arg(c, 2));
     struct stat st;
     if (!f || fstat(fileno(f), &st) != 0) { ret(c, FS_NOT_FOUND); return; }
-    uint64_t size = UINT64_MAX;
-    {
-        std::lock_guard<std::mutex> lk(g_fs_mutex);
-        auto it = g_files.find(arg(c, 2));
-        if (it != g_files.end() && it->second.story) size = game_size(it->second.path, it->second.host, st);
-    }
-    fill_stat(arg(c, 3), st, size);
+    fill_stat(arg(c, 3), st);
     ret(c, FS_OK);
 }
 
@@ -453,11 +314,8 @@ HLE(coreinit, FSReadDir) {
         if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
         struct stat st;
         auto path=it->second.path + "/" + de->d_name;
-        auto replacement=mods::content::replacement(it->second.gpath + "/" + de->d_name);
-        if(!replacement.empty())path=std::move(replacement);
         if (stat(path.c_str(), &st) != 0) continue;
-        const std::string entry = it->second.gpath + "/" + de->d_name;
-        fill_stat(out, st, game_size(entry, path, st));
+        fill_stat(out, st);
         mem::write_cstr(out + 0x64, de->d_name, 256);
         it->second.read++;
         ret(c, FS_OK);
@@ -500,83 +358,47 @@ HLE(nn_save, SAVEOpenDir) {
     ret(c, open_dir(gp, arg(c, 4)));
 }
 
-// ---------------------------------------------------------------- save states: open files
-#include <algorithm>
-#include <vector>
 
-#include "../savestate.h"
-#include "../state_file_section.h"
-void fs_ss_save(ss::Writer& w) {
-    std::lock_guard<std::mutex> lk(g_fs_mutex);
-    w.u32(g_next_handle);
-    std::vector<uint32_t> keys;
-    for (auto& [h, f] : g_files) keys.push_back(h);
-    std::sort(keys.begin(), keys.end());
-    w.u32((uint32_t)keys.size());
-    for (uint32_t h : keys) {
-        OpenFile& f = g_files[h];
-        w.u32(h);
-        w.str(f.path);
-        w.str(f.mode);
-        w.u64((uint64_t)host::file_tell(f.f));
-    }
-    keys.clear();
-    for (auto& [h, d] : g_dirs) keys.push_back(h);
-    std::sort(keys.begin(), keys.end());
-    w.u32((uint32_t)keys.size());
-    for (uint32_t h : keys) {
-        w.u32(h);
-        w.str(g_dirs[h].gpath);
-        w.u32(g_dirs[h].read);
-    }
+// ---------------------------------------------------------------- (scbl-nx) for Blacklist
+HLE(coreinit, FSGetPosFile) {
+    FILE* f = file(arg(c, 2));
+    if (!f) { ret(c, FS_ACCESS_ERROR); return; }
+    st32(arg(c, 3), (uint32_t)ftello(f));
+    ret(c, FS_OK);
 }
-
-bool fs_ss_check(ss::Reader r,std::string& why) {return ss::check_file_section(r,why);}
-
-void fs_ss_load(ss::Reader& r) {
-    std::lock_guard<std::mutex> lk(g_fs_mutex);
-    uint32_t next = r.u32();
-    for (auto& [h, f] : g_files) fclose(f.f);
-    g_files.clear();
-    for (auto& [h, d] : g_dirs) closedir(d.d);
-    g_dirs.clear();
-    uint32_t n = r.u32();
-    for (uint32_t i = 0; i < n && r.ok; i++) {
-        uint32_t h = r.u32();
-        std::string gp = r.str(), mode = r.str();
-        uint64_t pos = r.u64();
-        // reopening must not truncate or create: writers continue in update mode
-        std::string m = mode.find_first_of("wa+") != std::string::npos ? "r+b" : "rb";
-        FILE* f = fopen(read_path(gp,m).c_str(), m.c_str());
-        if (!f) {
-            LOG("[savestate] cannot reopen %s", gp.c_str());
-            continue;
-        }
-        host::file_seek(f,pos,SEEK_SET);
-        const std::string hp = read_path(gp,m);
-        const bool story = story_store::is_save_file(gp);
-        uint64_t limit = UINT64_MAX;
-        if (story && mode.find_first_of("wa") == std::string::npos) {
-            struct stat st;
-            if (fstat(fileno(f), &st) == 0) limit = story_store::game_size(hp, (uint64_t)st.st_size);
-        }
-        g_files[h] = {f, gp, mode, limit, story, hp};
+HLE(coreinit, FSIsEof) {
+    FILE* f = file(arg(c, 2));
+    if (!f) { ret(c, FS_ACCESS_ERROR); return; }
+    int ch = fgetc(f);
+    if (ch == EOF) { ret(c, FS_END); return; }
+    ungetc(ch, f);
+    ret(c, FS_OK);
+}
+// (client, cmd, dst, size, count, pos, handle, flag, error mask)
+HLE(coreinit, FSReadFileWithPos) {
+    uint32_t dst = arg(c, 2), size = arg(c, 3), count = arg(c, 4), pos = arg(c, 5);
+    FILE* f = file(arg(c, 6));
+    if (!f || size == 0) { ret(c, 0); return; }
+    size_t n;
+    {
+        HostFsCall call;
+        if (fseeko(f, (off_t)pos, SEEK_SET) != 0) { ret(c, 0); return; }
+        n = fread(mem::ptr(dst), 1, (size_t)size * count, f);
     }
-    n = r.u32();
-    for (uint32_t i = 0; i < n && r.ok; i++) {
-        uint32_t h = r.u32();
-        std::string gp = r.str();
-        uint32_t read = r.u32();
-        DIR* d = opendir(host_path(gp).c_str());
-        if (!d) continue;
-        OpenDir od{d, host_path(gp), gp, 0};
-        while (od.read < read) {
-            struct dirent* de = readdir(d);
-            if (!de) break;
-            if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
-            od.read++;
-        }
-        g_dirs[h] = od;
-    }
-    g_next_handle = std::max(g_next_handle, next);
+    ret(c, (uint32_t)(n / size));
+}
+HLE(coreinit, FSMakeDir) {
+    std::error_code ec;
+    std::filesystem::create_directories(host_path(mem::read_cstr(arg(c, 2))), ec);
+    ret(c, ec ? FS_ACCESS_ERROR : FS_OK);
+}
+HLE(coreinit, FSRemove) {
+    HostFsCall call;
+    ret(c, remove(host_path(mem::read_cstr(arg(c, 2))).c_str()) == 0 ? FS_OK : FS_NOT_FOUND);
+}
+HLE(coreinit, FSRename) {
+    HostFsCall call;
+    std::string from = host_path(mem::read_cstr(arg(c, 2))), to = host_path(mem::read_cstr(arg(c, 3)));
+    make_parent_dirs(to);
+    ret(c, rename(from.c_str(), to.c_str()) == 0 ? FS_OK : FS_ACCESS_ERROR);
 }
