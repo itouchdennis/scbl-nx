@@ -32,11 +32,11 @@ HLE(coreinit, OSReportInfo) { LOG("[game] %s", mem::read_cstr(arg(c, 0)).c_str()
 HLE(coreinit, MCP_Open) { ret(c, 1); }
 HLE(coreinit, MCP_Close) { ret(c, 0); }
 HLE(coreinit, MCP_GetSysProdSettings) {
-    // MCPSysProdSettings (layout not verified yet): +0x00 product area, +0x03 game region; bits 1 Japan, 2 USA, 4 Europe
+    // SysProdSettings (0x46 bytes, as Cemu has it): +0x03 the console's region, +0x0B the game's; 4 is Europe
     uint32_t out = arg(c, 1);
     memset(mem::ptr(out), 0, 0x46);
     st8(out + 0x03, 4);
-    st32(out + 0x00, ld32(out) | 0x04000000);
+    st8(out + 0x0B, 4);
     ret(c, 0);
 }
 HLE(coreinit, UCWriteSysConfig) { ret(c, 0); }

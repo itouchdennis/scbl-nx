@@ -1247,28 +1247,34 @@ HLE(snd_core, AXGetDeviceVolume) {  // (device, index, u16* volume)
 }
 HLE(snd_core, AXSetDeviceVolume) { g_device_volume[arg(c, 0) & 1] = (uint16_t)arg(c, 2); ret(c, 0); }
 HLE(snd_core, AXSetDeviceRemixMatrix) { ret(c, 0); }
-// AXSetVoiceMix(vpb, AXPBMIX*): the Wii's mix layout {vol, delta} pairs: L, R, aux A L/R, aux B L/R, aux B S, S,
-// aux A S. Main, aux A and aux B go to buses 0-2 of the TV's front pair; S to its surround pair. (Layout from the
-// Wii SDK: to be checked once Blacklist plays sound.)
+// AXSetVoiceMix(vpb, AXCHMIX2*): the TV's mix as [bus][channel], 4 buses of 2 channels in stereo, else 3 of 4
+// (as Cemu has it)
 HLE(snd_core, AXSetVoiceMix) {
     std::lock_guard<std::mutex> lk(g_ax_mutex);
     Voice* v = voice(arg(c, 0));
     uint32_t m = arg(c, 1);
-    if (!v || !m) return;
-    auto set = [&](int ch, int bus, uint32_t at) { v->tv[ch][bus].vol = ld16(at); v->tv[ch][bus].delta = (int16_t)ld16(at + 2); };
-    set(0, 0, m + 0x00); set(1, 0, m + 0x04);
-    set(0, 1, m + 0x08); set(1, 1, m + 0x0C);
-    set(0, 2, m + 0x10); set(1, 2, m + 0x14);
-    set(2, 0, m + 0x1C); set(3, 0, m + 0x1C);
+    if (!v || !m) { ret(c, 0); return; }
+    bool stereo = audio::channels() != 6;  // AXGetDeviceMode: 6 channels or stereo
+    int buses = stereo ? 4 : 3, channels = stereo ? 2 : 4;
+    for (int ch = 0; ch < kTvChannels; ch++)
+        for (int b = 0; b < kBuses; b++) v->tv[ch][b] = {};
+    for (int b = 0; b < buses; b++)
+        for (int ch = 0; ch < channels; ch++) {
+            uint32_t e = m + 4 * (b * channels + ch);
+            v->tv[ch][b].vol = ld16(e);
+            v->tv[ch][b].delta = (int16_t)ld16(e + 2);
+        }
+    ret(c, 0);
 }
-// AXSetVoiceDRCMix(vpb, AXPBDRCMIX*): the GamePad's {vol, delta} pairs, L, R first
+// AXSetVoiceDRCMix(vpb, AXCHMIX2*): snd_core takes mix[0] and mix[2] into the GamePad's first two entries
 HLE(snd_core, AXSetVoiceDRCMix) {
     std::lock_guard<std::mutex> lk(g_ax_mutex);
     Voice* v = voice(arg(c, 0));
     uint32_t m = arg(c, 1);
-    if (!v || !m) return;
-    for (int ch = 0; ch < 2; ch++) {
-        g_drc.mix[v - g_voices][ch][0].vol = ld16(m + 4 * ch);
-        g_drc.mix[v - g_voices][ch][0].delta = (int16_t)ld16(m + 4 * ch + 2);
-    }
+    if (!v || !m) { ret(c, 0); return; }
+    auto& d = g_drc.mix[v - g_voices];
+    memset(d, 0, sizeof d);
+    d[0][0].vol = ld16(m); d[0][0].delta = (int16_t)ld16(m + 2);
+    d[0][1].vol = ld16(m + 8); d[0][1].delta = (int16_t)ld16(m + 10);
+    ret(c, 0);
 }
