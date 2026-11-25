@@ -253,7 +253,9 @@ class ForkPasses:
             if end < self.p.text_hi:
                 targets.add(end)
             # the frame helpers that push or pop the caller's frame have only one of the two
-            frame[start], sets[start], nexts[start] = push and pop, assigns, targets
+            # (scbl-nx) a frame helper that only moves r1 (Green Hills' _savesmall_NN: stwu, stw r0, blr) sets none of
+            # r14-r31 but leaves r1 changed all the same
+            frame[start], sets[start], nexts[start] = push and pop, assigns or push != pop, targets
         clobbers = {f for f in self.sorted_entries if not frame[f] and sets[f]}
         changed = True
         while changed:
