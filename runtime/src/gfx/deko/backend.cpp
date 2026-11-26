@@ -1513,11 +1513,22 @@ void swap() {
     static const std::vector<uint64_t> traced = frame_list("WWHD_DK_TRACE_FRAMES");
     // (scbl-nx) a file trace.now in the app's folder (put there over FTP while the game runs): the next two frames
     // are traced into the log, every draw with its targets and textures (checked every 30 frames; the file goes)
-    static uint64_t traceUntil = 0;
-    if (R.frame % 30 == 0 && access("trace.now", F_OK) == 0) {
-        unlink("trace.now");
-        traceUntil = R.frame + 2;
-        LOG("[dk] trace.now: frames %llu and %llu traced", (unsigned long long)R.frame + 1, (unsigned long long)R.frame + 2);
+    // or L + R + ZL + ZR held for half a second (no FTP while the game runs); again only 5 seconds later
+    static uint64_t traceUntil = 0, comboSince = 0, comboLast = 0;
+    {
+        const uint32_t all = 0x0080 | 0x0040 | 0x0020 | 0x0010;  // VPAD ZL, ZR, L, R (scbl/pad.h)
+        const bool held = (input::read().buttons & all) == all;
+        const uint64_t now = now_ns();
+        if (!held) comboSince = 0;
+        else if (!comboSince) comboSince = now;
+        const bool combo = held && now - comboSince >= 500'000'000ull && now - comboLast >= 5'000'000'000ull;
+        if (combo || (R.frame % 30 == 0 && access("trace.now", F_OK) == 0)) {
+            if (combo) comboLast = now;
+            else unlink("trace.now");
+            traceUntil = R.frame + 2;
+            LOG("[dk] %s: frames %llu and %llu traced", combo ? "L+R+ZL+ZR" : "trace.now", (unsigned long long)R.frame + 1,
+                (unsigned long long)R.frame + 2);
+        }
     }
     g_traceFrame = (!traced.empty() && std::find(traced.begin(), traced.end(), R.frame + 1) != traced.end()) ||
                    R.frame + 1 == g_captureFrame || R.frame + 1 <= traceUntil;
