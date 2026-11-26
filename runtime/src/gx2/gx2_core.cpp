@@ -1722,7 +1722,30 @@ HLE(gx2, GX2CopyColorBufferToScanBuffer) {
 }
 HLE(gx2, GX2ExpandAAColorBuffer) { emit(OP_EXPAND_COLOR, {arg(c, 0)}); }
 HLE(gx2, GX2ExpandDepthBuffer) { emit(OP_EXPAND_DEPTH, {arg(c, 0)}); }
-HLE(gx2, GX2Invalidate) { emit(OP_INVALIDATE, {arg(c, 0), arg(c, 1), arg(c, 2)}); }
+HLE(gx2, GX2Invalidate) {
+    // (scbl-nx) SCBL_COUNT_INVALIDATE=1: who invalidates how much, every 120 swaps (the top callers by lr)
+    static const bool count = getenv("SCBL_COUNT_INVALIDATE") != nullptr;
+    if (count) {
+        static std::mutex m;
+        static std::unordered_map<uint64_t, uint64_t> calls;  // lr << 32 | flags -> calls
+        static uint64_t total = 0, lastSwap = 0;
+        std::lock_guard<std::mutex> lk(m);
+        calls[uint64_t(c->lr) << 32 | arg(c, 0)]++;
+        total++;
+        const uint64_t swap = g_watch_swaps.load(std::memory_order_relaxed);
+        if (swap >= lastSwap + 120) {
+            std::vector<std::pair<uint64_t, uint64_t>> v(calls.begin(), calls.end());
+            std::sort(v.begin(), v.end(), [](auto& a, auto& b) { return a.second > b.second; });
+            LOG("[gx2] GX2Invalidate: %llu calls in %llu swaps", (unsigned long long)total, (unsigned long long)(swap - lastSwap));
+            for (size_t i = 0; i < v.size() && i < 8; i++)
+                LOG("[gx2]   lr %08X flags %X: %llu", uint32_t(v[i].first >> 32), uint32_t(v[i].first), (unsigned long long)v[i].second);
+            calls.clear();
+            total = 0;
+            lastSwap = swap;
+        }
+    }
+    emit(OP_INVALIDATE, {arg(c, 0), arg(c, 1), arg(c, 2)});
+}
 
 // ---------------------------------------------------------------- submission and presentation
 HLE(gx2, GX2Flush) { emit_host(OP_FLUSH, {}); }
@@ -2107,7 +2130,15 @@ HLE(gx2, GX2QueryEnd) {
 }
 HLE(gx2, GX2QueryGetOcclusionResult) {  // (query, u64* samples) -> whether the result is ready
     uint64_t samples = 0x10000;
-    if (occlusion::supported() && !occlusion::guest_result(arg(c, 0), samples)) { ret(c, 0); return; }
+    bool first = false;
+    if (occlusion::supported() && !occlusion::guest_result(arg(c, 0), samples, &first)) {
+        // not there yet: a game that waits for it (Blacklist's IDirect3DQuery9::GetData spins, invalidating the
+        // query memory each time) gets its recorded work sent to the GPU once, and gives the render thread time
+        if (first) emit_host(OP_FLUSH, {});
+        std::this_thread::sleep_for(std::chrono::microseconds(100));
+        ret(c, 0);
+        return;
+    }
     if (arg(c, 1)) { st32(arg(c, 1), uint32_t(samples >> 32)); st32(arg(c, 1) + 4, uint32_t(samples)); }
     ret(c, 1);
 }

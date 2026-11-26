@@ -44,7 +44,7 @@ uint32_t guest_begin(uint32_t data) {
     return q.generation;
 }
 
-bool guest_result(uint32_t data, uint64_t& samples) {
+bool guest_result(uint32_t data, uint64_t& samples, bool* first_miss) {
     std::lock_guard<std::mutex> lk(g_mutex);
     auto it = g_queries.find(data);
     if (it == g_queries.end()) { samples = 0; return true; }  // never begun
@@ -52,6 +52,7 @@ bool guest_result(uint32_t data, uint64_t& samples) {
     if (!q.ready) {
         // a query whose draws never come back (a renderer path without queries, a lost submission) must not stall a
         // game that waits for it: after many polls it counts as visible
+        if (first_miss) *first_miss = q.polls == 0;
         if (++q.polls < 4000) return false;
         q.ready = true;
         q.samples = 0x10000;

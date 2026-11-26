@@ -1834,12 +1834,14 @@ const Backend& deko3d_backend() {
         b.invalidate = [](uint32_t flags, uint32_t addr, uint32_t size) {
             gfxdk::note_invalidate(flags);  // (P4 index lists)
             guarded("invalidate", [&] { gfxdk::invalidate(flags, addr, size); });
+            gfxdk::occlusion_poll();  // (scbl-nx) a game waiting for a query invalidates its memory between polls
         };
         // GX2Flush / GX2DrawDone: what is recorded goes to the GPU (dk_draw.h submit_commands). The GPU itself is
         // waited for only when it wrote a surface the CPU reads (guest_writeback, dk_surfaces.h)
         b.guest_flush = [] {
             R.counts.flushes++;
             guarded("flush", [] { gfxdk::submit_commands("GX2Flush"); });
+            gfxdk::occlusion_poll();
         };
         b.wait_idle = [] {
             R.counts.waits++;

@@ -20,7 +20,7 @@ bool supported();
 
 // game thread
 uint32_t guest_begin(uint32_t data);                 // returns the generation to send with the op
-bool guest_result(uint32_t data, uint64_t& samples);  // false: not ready yet
+bool guest_result(uint32_t data, uint64_t& samples, bool* first_miss = nullptr);  // false: not ready yet
 
 // a renderer that counts whole queries (deko3d: the GPU's samples-passed counter at begin and end) instead of
 // draw by draw (Vulkan: active() around each draw); called on the render thread at OP_QUERY

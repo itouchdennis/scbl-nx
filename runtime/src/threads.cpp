@@ -954,8 +954,13 @@ static void start_host_thread(HostThread* ht) {
     pthread_attr_t attr;
     pthread_attr_init(&attr);
 #ifdef __SWITCH__
-    // Horizon commits thread stacks: 64 MiB each would exhaust the console's memory
-    pthread_attr_setstacksize(&attr, 16 << 20);
+    // Horizon commits thread stacks: 64 MiB each would exhaust the console's memory. (scbl-nx) Blacklist runs ~57 guest
+    // threads, so a flat 16 MiB each took ~900 MiB: the host stack follows the guest's (8x, 2 to 16 MiB; the main
+    // thread's 1 MiB guest stack gets 8 MiB)
+    size_t hostStack = 16u << 20;
+    if (ht->stack_bounds_valid)
+        hostStack = std::clamp<size_t>(size_t(ht->stack_top - ht->stack_bottom) * 8, 2u << 20, 16u << 20);
+    pthread_attr_setstacksize(&attr, hostStack);
 #else
     pthread_attr_setstacksize(&attr, 64 << 20);  // deep guest call chains recurse on the host stack
 #endif
