@@ -52,6 +52,7 @@ struct LoadedModule {
     uint32_t sda2_base;  // r2
     uint32_t stack_size;
     uint32_t data_end;   // end of .bss: first free MEM2 address
+    uint32_t preinit = 0;  // the RPX's __preinit_user export (0: none)
 };
 bool load_rpx(const std::string& path, LoadedModule& out);
 

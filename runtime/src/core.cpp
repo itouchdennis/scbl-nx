@@ -214,6 +214,7 @@ bool load_rpx(const std::string& path, LoadedModule& out) {
     uint16_t shentsize = be16(&d[0x2E]), shnum = be16(&d[0x30]);
     out.entry = be32(&d[0x18]);
     out.data_end = 0;
+    out.preinit = 0;
     std::vector<crash_memory::Section> diagnostic_sections;
     size_t diagnostic_bytes = 0;
     for (int i = 0; i < shnum; i++) {
@@ -227,6 +228,14 @@ bool load_rpx(const std::string& path, LoadedModule& out) {
                 if (uncompress(data.data(), &dlen, &d[off + 4], size - 4) != Z_OK) fatal("zlib error in section %d", i);
             } else {
                 data.assign(d.begin() + off, d.begin() + off + size);
+            }
+        }
+        if (type == 0x80000001 && data.size() >= 8) {  // RPL exports: count, signature, {value, name offset}[]
+            uint32_t n = be32(&data[0]);
+            for (uint32_t k = 0; k < n && 8 + k * 8 + 8 <= data.size(); k++) {
+                uint32_t value = be32(&data[8 + k * 8]), name = be32(&data[12 + k * 8]) & 0x7FFFFFFF;
+                if (name < data.size() && !strncmp((const char*)&data[name], "__preinit_user", data.size() - name))
+                    out.preinit = value;
             }
         }
         if (type == 0x80000004 && data.size() >= 0x30) {  // RPL file info

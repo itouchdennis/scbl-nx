@@ -161,6 +161,9 @@ static uint32_t core_from_affinity(uint32_t mask, uint32_t fallback) {
     return (uint32_t)__builtin_ctz(mask);
 }
 
+void mem_get_base_heaps(uint32_t slots);  // coreinit_mem.cpp
+void mem_set_base_heaps(uint32_t slots);
+
 bool g_trace_msg = getenv("WWHD_TRACE_MSG") != nullptr;
 static std::mutex g_threads_mutex;
 static std::unordered_map<uint32_t, HostThread*> g_threads;  // by guest OSThread*
@@ -1022,11 +1025,33 @@ void init(const LoadedModule& m) {
     }
 }
 
+// (scbl-nx) coreinit's start before the RPX's entry: the RPX's __preinit_user(&mem1, &fg, &mem2) may replace the
+// base heaps (Blacklist builds its own MEM2 heap there, takes over the default heap functions and fills each
+// core's locked cache), then the entry runs (as Cemu's InitCafeHeaps / CoreInitEntry)
+static uint32_t g_boot_entry = 0, g_boot_preinit = 0;
+static void boot_entry(Cpu* c) {
+    uint32_t argc = c->r[3], argv = c->r[4];
+    if (g_boot_preinit) {
+        uint32_t slots = mem::runtime_alloc(12, 4);
+        mem_get_base_heaps(slots);
+        LOG("[boot] __preinit_user %08X (heaps MEM1 %08X FG %08X MEM2 %08X)", g_boot_preinit, ld32(slots), ld32(slots + 4), ld32(slots + 8));
+        guest_call(c, g_boot_preinit, {slots, slots + 4, slots + 8});
+        LOG("[boot] __preinit_user done (heaps MEM1 %08X FG %08X MEM2 %08X)", ld32(slots), ld32(slots + 4), ld32(slots + 8));
+        mem_set_base_heaps(slots);
+    }
+    c->r[3] = guest_call(c, g_boot_entry, {argc, argv});
+}
+static uint32_t g_main_thread = 0;
+
 void run_main(const LoadedModule& m, int argc, uint32_t argv) {
     uint32_t stack_size = std::max<uint32_t>(m.stack_size, 0x100000);
     uint32_t stack = mem::runtime_alloc(stack_size, 0x100);
     uint32_t t = mem::runtime_alloc(osthread::kSize, 8);
-    HostThread* ht = create_thread(t, m.entry, argc, argv, stack + stack_size, stack_size, 16, 0x2 /* core 1 */);
+    g_boot_entry = m.entry;
+    g_boot_preinit = m.preinit;
+    g_main_thread = t;
+    uint32_t entry = m.preinit ? dispatch::register_host(boot_entry, "coreinit start") : m.entry;
+    HostThread* ht = create_thread(t, entry, argc, argv, stack + stack_size, stack_size, 16, 0x2 /* core 1 */);
     ht->is_main = true;
     mem::write_cstr(mem::runtime_alloc(16), "{ Main thread }", 16);
     ht->is_main = true;
@@ -2525,7 +2550,35 @@ HLE(coreinit, OSIsThreadTerminated) {
 HLE(coreinit, OSDetachThread) { st8(arg(c, 0) + osthread::kAttr, ld8(arg(c, 0) + osthread::kAttr) | 0x08); }
 HLE(coreinit, OSCancelThread) { LOG("[thread] OSCancelThread(%08X) ignored", arg(c, 0)); }
 HLE(coreinit, OSSetThreadCleanupCallback) { ret(c, 0); }  // the previous callback: none
-HLE(coreinit, OSGetDefaultThread) { ret(c, 0); }
+// each core's default thread: core 1's is the main thread; cores 0 and 2 have an idle one the game may start
+// with OSRunThread (Blacklist's __preinit_user fills the locked cache of cores 0 and 2 that way)
+HLE(coreinit, OSGetDefaultThread) {
+    uint32_t core = arg(c, 0);
+    if (core == 1) { ret(c, threads::g_main_thread); return; }
+    if (core > 2) { ret(c, 0); return; }
+    static uint32_t idle[3];
+    static std::mutex m;
+    std::lock_guard<std::mutex> lk(m);
+    if (!idle[core]) {
+        constexpr uint32_t kStack = 0x40000;
+        uint32_t stack = mem::runtime_alloc(kStack, 0x100), t = mem::runtime_alloc(osthread::kSize, 8);
+        memset(mem::ptr(t), 0, osthread::kSize);
+        st32(t + 0, 0x4F53436F);
+        st32(t + 4, 0x6E747874);
+        st8(t + osthread::kState, osthread::READY);  // (not running: OSRunThread starts it)
+        st8(t + osthread::kAttr, (uint8_t)(1u << core));
+        st32(t + osthread::kAffinity, 1u << core);
+        st32(t + osthread::kEffPrio, 16);
+        st32(t + osthread::kBasePrio, 16);
+        st32(t + osthread::kStackBase, stack + kStack);
+        st32(t + osthread::kStackEnd, stack);
+        uint32_t name = mem::runtime_alloc(32);
+        mem::write_cstr(name, core ? "{SYS Thread Default 2}" : "{SYS Thread Default 0}", 32);
+        st32(t + osthread::kName, name);
+        idle[core] = t;
+    }
+    ret(c, idle[core]);
+}
 HLE(coreinit, OSGetStackPointer) { ret(c, c->r[1]); }
 HLE(coreinit, OSSignalEventAll) {
     HEvent* ev = g_events.get(arg(c, 0));

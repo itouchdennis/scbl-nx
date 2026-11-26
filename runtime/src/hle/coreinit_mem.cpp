@@ -168,6 +168,19 @@ void mem_setup_heaps(uint32_t data_end) {
     LOG("[mem] default heap %08X-%08X", start, mem::kMem2End);
 }
 
+// __preinit_user's slots {MEM1, FG, MEM2}: what the game may replace (as MEMSetBaseHeapHandle 0, 8, 1)
+void mem_get_base_heaps(uint32_t slots) {
+    st32(slots, g_mem1_heap);
+    st32(slots + 4, g_fg_heap);
+    st32(slots + 8, g_default_heap);
+}
+void mem_set_base_heaps(uint32_t slots) {
+    std::lock_guard<std::mutex> lk(g_mem_mutex);
+    auto pick = [](uint32_t h, uint32_t old) { return h && (g_exp.count(h) || g_frm.count(h)) ? h : old; };
+    g_mem1_heap = pick(ld32(slots), g_mem1_heap);
+    g_fg_heap = pick(ld32(slots + 4), g_fg_heap);
+    g_default_heap = g_exp.count(ld32(slots + 8)) ? ld32(slots + 8) : g_default_heap;
+}
 uint32_t mem_default_alloc(uint32_t size, int32_t align) { return exp_alloc(g_default_heap, size, align); }
 void mem_default_free(uint32_t p) {
     std::lock_guard<std::mutex> lk(g_mem_mutex);
@@ -354,6 +367,7 @@ HLE(coreinit, LCAlloc) {
     if (!size || size > free) { ret(c, 0); return; }
     uint32_t offset = kLcSize - free;
     l.blocks[offset] = size;
+    LOG("[lc] LCAlloc %X -> %08X (lr %08X core %u)", size, l.base + offset, c->lr, (unsigned)threads::current_core());
     ret(c, l.base + offset);
 }
 HLE(coreinit, LCDealloc) {
@@ -361,7 +375,7 @@ HLE(coreinit, LCDealloc) {
     l.blocks.erase(arg(c, 0) - l.base);
 }
 HLE(coreinit, LCEnableDMA) { ret(c, 1); }
-HLE(coreinit, LCLoadDMABlocks) { scbl_note_host_write("LCLoadDMABlocks", arg(c, 0), lc_blocks(arg(c, 2)) * 32, c->lr); memmove(mem::ptr(arg(c, 0)), mem::ptr(arg(c, 1)), lc_blocks(arg(c, 2)) * 32); }
+HLE(coreinit, LCLoadDMABlocks) { if (!arg(c, 0)) { static int n; if (n++ < 5) LOG("[lc] LCLoadDMABlocks to 0 (lr %08X core %u)", c->lr, (unsigned)threads::current_core()); return; } scbl_note_host_write("LCLoadDMABlocks", arg(c, 0), lc_blocks(arg(c, 2)) * 32, c->lr); memmove(mem::ptr(arg(c, 0)), mem::ptr(arg(c, 1)), lc_blocks(arg(c, 2)) * 32); }
 HLE(coreinit, LCStoreDMABlocks) { scbl_note_host_write("LCStoreDMABlocks", arg(c, 0), lc_blocks(arg(c, 2)) * 32, c->lr); memmove(mem::ptr(arg(c, 0)), mem::ptr(arg(c, 1)), lc_blocks(arg(c, 2)) * 32); }
 HLE(coreinit, LCWaitDMAQueue) {}
 
