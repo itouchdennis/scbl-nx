@@ -9,7 +9,14 @@
 #include "recomp_table.h"
 #include "runtime.h"
 #include <thread>
-#ifdef WWHD_HAS_VULKAN
+#ifdef __SWITCH__
+#include <switch.h>
+#include <sys/stat.h>
+#include <unistd.h>
+namespace render { void register_deko3d(); }  // gfx/deko/backend.cpp
+#endif
+#if defined(WWHD_HAS_VULKAN) || defined(WWHD_HAS_DEKO3D)
+#define SCBL_HAS_RENDERER 1
 #include "gfx/renderer.h"
 #include "input.h"
 #include "scbl/pad.h"
@@ -41,7 +48,28 @@ void init_data_imports() {
 
 }  // namespace
 
+#ifdef __SWITCH__
+// everything lives in sdmc:/switch/scbl: game/ (your extracted game), save/, logs/
+static void switch_start() {
+    mkdir("sdmc:/switch/scbl", 0777);
+    chdir("sdmc:/switch/scbl");
+    mkdir("logs", 0777);
+    const time_t now = time(nullptr);
+    struct tm t{};
+    localtime_r(&now, &t);
+    char name[64];
+    snprintf(name, sizeof name, "logs/scbl-%04d%02d%02d-%02d%02d%02d.log", t.tm_year + 1900, t.tm_mon + 1, t.tm_mday,
+             t.tm_hour, t.tm_min, t.tm_sec);
+    // (fully buffered: unbuffered or line-buffered writes to the SD card stall the threads that log)
+    if (freopen(name, "w", stderr)) setvbuf(stderr, nullptr, _IOFBF, 64 * 1024);
+    render::register_deko3d();
+}
+#endif
+
 int main(int argc, char** argv) {
+#ifdef __SWITCH__
+    switch_start();
+#endif
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--game") && i + 1 < argc) config::game_dir = argv[++i];
         else if (!strcmp(argv[i], "--save") && i + 1 < argc) config::save_dir = argv[++i];
@@ -83,7 +111,7 @@ int main(int argc, char** argv) {
     uint32_t arg0 = mem::runtime_alloc(16);
     mem::write_cstr(arg0, kRpx, 16);
     st32(argv_arr, arg0);
-#ifdef WWHD_HAS_VULKAN
+#ifdef SCBL_HAS_RENDERER
     // the window belongs to this thread (SDL); the game's main thread runs on its own
     // the host's controllers and keyboard (SDL, input_map) are the game's controller
     pad::set_source([] {

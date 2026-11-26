@@ -1497,6 +1497,7 @@ void swap() {
     check_hitch(start);
     if (R.frame == 120) thread_sampler::start_flagged();  // (this fork) logs/hitch_profile.flag: the hitch mode
     present();
+    occlusion_poll();
     R.perf.presentNs += now_ns() - start;
     g_times.presentNs += now_ns() - start;
     g_hitchBase = R.perf;
@@ -1617,6 +1618,7 @@ void init() {
         "decals such as Outset's grass lost whole 4x8-pixel tiles; gfx/gl's driver never uses zcull)",
         R.zcull ? "ON (queue)" : "off, as gfx/gl");
     memory_init();
+    occlusion_init();
     load_shaders();
     text_self_test();
     poll_operation_mode();

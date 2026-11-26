@@ -2690,19 +2690,77 @@ HLE(coreinit, OSCompareAndSwapAtomicEx64) {
 // cur's OSCoroutine (0x180 bytes) and loads next's; next runs on from its LR with r3 = next, r4 = 1. A coroutine
 // OSInitCoroutine set up starts at its entry on its own guest stack. Recompiled code also keeps frames on the host
 // stack, so each coroutine has a host stack of its own too, switched with swapcontext.
+#if defined(__SWITCH__)
+// newlib has no ucontext: an aarch64 switch of the callee-saved state (x19-x30, sp, d8-d15), as swapcontext would
+// do it for these calls. A fresh context "returns" into scbl_ctx_entry, which calls the function in x19.
+namespace {
+struct HostContext { uint64_t x[12]; uint64_t sp; uint64_t d[8]; };
+}  // namespace
+extern "C" void scbl_ctx_swap(HostContext* save, const HostContext* load);
+extern "C" void scbl_ctx_entry();
+asm(R"(
+    .text
+    .global scbl_ctx_swap
+    .type scbl_ctx_swap, %function
+scbl_ctx_swap:
+    mov x9, sp
+    stp x19, x20, [x0, #0]
+    stp x21, x22, [x0, #16]
+    stp x23, x24, [x0, #32]
+    stp x25, x26, [x0, #48]
+    stp x27, x28, [x0, #64]
+    stp x29, x30, [x0, #80]
+    str x9, [x0, #96]
+    stp d8, d9, [x0, #104]
+    stp d10, d11, [x0, #120]
+    stp d12, d13, [x0, #136]
+    stp d14, d15, [x0, #152]
+    ldp x19, x20, [x1, #0]
+    ldp x21, x22, [x1, #16]
+    ldp x23, x24, [x1, #32]
+    ldp x25, x26, [x1, #48]
+    ldp x27, x28, [x1, #64]
+    ldp x29, x30, [x1, #80]
+    ldr x9, [x1, #96]
+    mov sp, x9
+    ldp d8, d9, [x1, #104]
+    ldp d10, d11, [x1, #120]
+    ldp d12, d13, [x1, #136]
+    ldp d14, d15, [x1, #152]
+    ret
+    .size scbl_ctx_swap, .-scbl_ctx_swap
+    .global scbl_ctx_entry
+    .type scbl_ctx_entry, %function
+scbl_ctx_entry:
+    blr x19
+    brk #0
+    .size scbl_ctx_entry, .-scbl_ctx_entry
+)");
+#define SCBL_OWN_CONTEXTS 1
+#endif
 #ifndef _WIN32
+#ifndef SCBL_OWN_CONTEXTS
 #include <sys/mman.h>
 #include <ucontext.h>
+#endif
 namespace {
 struct Fiber {
+#ifdef SCBL_OWN_CONTEXTS
+    HostContext ctx{};
+#else
     ucontext_t ctx{};
+#endif
     void* stack = nullptr;
     bool started = false;  // its host context holds a stack that runs (false: OSInitCoroutine set it up)
     Cpu* cpu = nullptr;     // the guest thread it runs on
 };
 std::mutex g_fibers_m;
 std::unordered_map<uint32_t, Fiber*> g_fibers;
+#ifdef __SWITCH__
+constexpr size_t kFiberStack = 2u << 20;  // (the console's memory: a few coroutines)
+#else
 constexpr size_t kFiberStack = 8u << 20;
+#endif
 Fiber* fiber(uint32_t co) {
     std::lock_guard<std::mutex> lk(g_fibers_m);
     Fiber*& f = g_fibers[co];
@@ -2765,6 +2823,13 @@ HLE(coreinit, OSSwitchCoroutine) {
     fc->cpu = c;
     save_coroutine(c, cur);
     if (!fn->started) {
+#ifdef SCBL_OWN_CONTEXTS
+        if (!fn->stack && !(fn->stack = aligned_alloc(16, kFiberStack))) fatal("no host stack for coroutine %08X", next);
+        fn->ctx = HostContext{};
+        fn->ctx.x[0] = reinterpret_cast<uint64_t>(&fiber_main);           // x19: what scbl_ctx_entry calls
+        fn->ctx.x[11] = reinterpret_cast<uint64_t>(&scbl_ctx_entry);      // x30: where the first switch returns
+        fn->ctx.sp = (reinterpret_cast<uint64_t>(fn->stack) + kFiberStack) & ~uint64_t(15);
+#else
         if (!fn->stack) {
             fn->stack = mmap(nullptr, kFiberStack, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
             if (fn->stack == MAP_FAILED) fatal("no host stack for coroutine %08X", next);
@@ -2774,6 +2839,7 @@ HLE(coreinit, OSSwitchCoroutine) {
         fn->ctx.uc_stack.ss_size = kFiberStack;
         fn->ctx.uc_link = nullptr;
         makecontext(&fn->ctx, fiber_main, 0);
+#endif
         fn->started = true;
         fn->cpu = c;
         t_fiber_start = next;
@@ -2786,7 +2852,11 @@ HLE(coreinit, OSSwitchCoroutine) {
         c->r[3] = next;
         c->r[4] = 1;
     }
+#ifdef SCBL_OWN_CONTEXTS
+    scbl_ctx_swap(&fc->ctx, &fn->ctx);
+#else
     swapcontext(&fc->ctx, &fn->ctx);
+#endif
     // back here when another coroutine switched to cur: it loaded cur's registers (r3 = cur, r4 = 1)
 }
 #else

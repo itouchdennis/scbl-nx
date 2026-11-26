@@ -34,6 +34,7 @@ constexpr uint32_t kCodeSize = 64u << 20;          // shader code (DKSH), bump a
                                                    // make_sd.py --shaders takes up to 40 MiB: tools/switch/make_sd.py)
 constexpr uint32_t kImageDescriptors = 8192, kSamplerDescriptors = 1024;
 constexpr uint32_t kQuerySize = 64u << 10;         // counters / timestamps
+constexpr uint32_t kOcclusionQuerySize = 64u << 10;  // (scbl-nx) after them: GX2 occlusion queries (occlusion_dk.cpp)
 
 struct StreamAlloc {
     void* cpu = nullptr;
@@ -81,6 +82,9 @@ struct QueryMemory {
     DkGpuAddr gpu = 0;
 };
 QueryMemory query_memory();
+// (scbl-nx) GX2 occlusion queries (occlusion_dk.cpp): set up after memory_init; results collected each frame
+void occlusion_init();
+void occlusion_poll();
 struct MemoryStats {
     uint64_t cmdBytesMax = 0, cmdBytesSum = 0;  // command memory fed per frame (64 KB steps)
     uint64_t cmdOverflows = 0;                  // frames that needed more than kCmdSliceSize

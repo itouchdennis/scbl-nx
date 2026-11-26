@@ -22,6 +22,14 @@ bool supported();
 uint32_t guest_begin(uint32_t data);                 // returns the generation to send with the op
 bool guest_result(uint32_t data, uint64_t& samples);  // false: not ready yet
 
+// a renderer that counts whole queries (deko3d: the GPU's samples-passed counter at begin and end) instead of
+// draw by draw (Vulkan: active() around each draw); called on the render thread at OP_QUERY
+struct Backend {
+    void (*begin)(const Token& t) = nullptr;
+    void (*end)(const Token& t) = nullptr;
+};
+void set_backend(const Backend& b);
+
 // render thread (OP_QUERY)
 void render_op(uint32_t begin, uint32_t data, uint32_t generation);
 Token active();                                       // the query open now, if any

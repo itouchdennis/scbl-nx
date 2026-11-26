@@ -103,13 +103,13 @@ namespace text_entry {
 bool start(const Request&, Done) { return false; }
 void dismiss() {}
 }  // namespace text_entry
-#ifndef WWHD_SDL_HOST
+#if !defined(WWHD_SDL_HOST) && !defined(__SWITCH__)  // (the hosts' input has it)
 namespace input {
 void prompt_text(const std::u16string&, int, std::function<void(bool, std::u16string)> done) { done(false, u""); }
 }
 #endif
 
-#ifndef WWHD_SDL_HOST  // (the SDL build has audio_out.cpp)
+#if !defined(WWHD_SDL_HOST) && !defined(__SWITCH__)  // (the SDL and Switch builds have audio_out.cpp)
 // audio output: silent until the platform layer has a device (SDL, libnx audren)
 namespace audio {
 void init() {}

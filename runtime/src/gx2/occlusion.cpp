@@ -20,6 +20,7 @@ std::mutex g_mutex;
 std::unordered_map<uint32_t, Query> g_queries;
 std::atomic<bool> g_supported{false};
 Token g_active;  // render thread only
+Backend g_backend;
 
 void finish_if_done(Query& q) {
     if (q.ended && !q.pending) q.ready = true;
@@ -28,6 +29,7 @@ void finish_if_done(Query& q) {
 }  // namespace
 
 void set_supported(bool on) { g_supported = on; }
+void set_backend(const Backend& b) { g_backend = b; }
 bool supported() { return g_supported; }
 
 uint32_t guest_begin(uint32_t data) {
@@ -59,11 +61,16 @@ bool guest_result(uint32_t data, uint64_t& samples) {
 }
 
 void render_op(uint32_t begin, uint32_t data, uint32_t generation) {
-    if (begin) { g_active = Token{data, generation}; return; }
+    if (begin) {
+        g_active = Token{data, generation};
+        if (g_backend.begin) g_backend.begin(g_active);
+        return;
+    }
     // the end belongs to the begin the render thread saw last at this address (the game may already have begun the
     // next one on its thread)
     if (g_active.data != data) return;
     generation = g_active.generation;
+    if (g_backend.end) g_backend.end(g_active);
     g_active = Token{};
     std::lock_guard<std::mutex> lk(g_mutex);
     auto it = g_queries.find(data);

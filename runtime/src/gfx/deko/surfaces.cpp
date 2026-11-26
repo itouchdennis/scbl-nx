@@ -1244,6 +1244,14 @@ struct TargetCache {
 };
 TargetCache colorCache[8], depthCache;
 
+// (scbl-nx) a macro-tiled colour buffer's address carries its swizzle (bits 8-10, as CB_COLORn_BASE on the console);
+// the surface is the one at the address without them, as a texture of the same memory is looked up (Cemu's LatteMRT;
+// the Vulkan renderer's surfaces.cpp the same). Without it Blacklist's light passes read an empty G-buffer.
+void split_swizzle(SurfaceDesc& d) {
+    if (!Latte::TM_IsMacroTiled(static_cast<Latte::E_HWTILEMODE>(d.tileMode))) return;
+    d.swizzle = d.addr & 0x700;
+    d.addr &= ~0x700u;
+}
 // the surface the color registers of slot i describe (format: theirs), created when new
 Surface* color_target_lookup(const uint32_t* regs, int i, uint32_t* slice, uint32_t format, const uint32_t* key) {
     uint32_t base = regs[mmCB_COLOR0_BASE + i];
@@ -1262,6 +1270,7 @@ Surface* color_target_lookup(const uint32_t* regs, int i, uint32_t* slice, uint3
     d.pitch = pitch;
     d.format = format;
     d.tileMode = (info >> 8) & 0xF;
+    split_swizzle(d);
     d.slices = slices;
     d.dim = slices > 1 ? kDim2DArray : kDim2D;
     return colorCache[i].fill(key, find_or_create_surface(d, true), slice);
@@ -1321,6 +1330,7 @@ Surface* surface_from_color_buffer(uint32_t addr, uint32_t* firstSlice, uint32_t
     d.pitch = cb->surface.pitch;
     d.format = (uint32_t)cb->surface.format.value();
     d.tileMode = (uint32_t)cb->surface.tileMode.value();
+    split_swizzle(d);
     return find_or_create_surface(d, true);
 }
 

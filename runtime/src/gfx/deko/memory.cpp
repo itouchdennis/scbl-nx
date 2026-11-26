@@ -204,7 +204,7 @@ void memory_init() {
         }
         LOG("[dk] image heap trace on (WWHD_DK_IMAGE_TRACE): %s, written every 5 s", kTracePath);
     }
-    g_queries = make_block(kQuerySize, DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached, "queries");
+    g_queries = make_block(kQuerySize + kOcclusionQuerySize, DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached, "queries");
     if (!add_chunk(kImageChunkSize))  // the first image heap chunk now: its size shows in the start-up memory figures
         fatal("[dk] image heap: no memory for its first chunk");
 }
