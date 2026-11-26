@@ -1969,8 +1969,10 @@ void copy_surface(uint32_t srcAddr, uint32_t srcMip, uint32_t srcSlice, uint32_t
     // CPU copy between guest layouts
     R.perf.cpuSurfaceCopies++;
     if (g_traceFrame) trace_event("CPU copy %08X -> %08X", sbase, dbase);
-    auto sf = format_info(uint32_t(s->format.value()), bool(uint32_t(s->format.value()) & 0x800));
-    auto df = format_info(uint32_t(d->format.value()), bool(uint32_t(d->format.value()) & 0x800));
+    // (scbl-nx) a depth surface is one made for a depth buffer (GX2_SURFACE_USE_DEPTH_BUFFER), not one with the
+    // format's float bit: 0x800 is set for RGBA16F (0x820) too, which Blacklist copies (its light and bloom chains)
+    auto sf = format_info(uint32_t(s->format.value()), bool(uint32_t(s->resFlag) & 4));
+    auto df = format_info(uint32_t(d->format.value()), bool(uint32_t(d->resFlag) & 4));
     if (sf.image == DkImageFormat_None || df.image == DkImageFormat_None || sf.bytesPerBlock != df.bytesPerBlock ||
         sf.compressed != df.compressed) {
         LOG("[dk] unsupported CPU GX2CopySurface format layout (0x%X -> 0x%X)", uint32_t(s->format.value()),

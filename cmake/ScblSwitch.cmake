@@ -7,7 +7,7 @@
 macro(scbl_switch_sources)
   # desktop-only sources of the common list
   list(FILTER RUNTIME_SOURCES EXCLUDE REGEX "(wayland_startup|stubs_vulkan)\\.cpp$")
-  list(APPEND RUNTIME_SOURCES ${R}/scbl/stubs_switch.cpp)
+  list(APPEND RUNTIME_SOURCES ${R}/scbl/stubs_switch.cpp ${R}/scbl/crash_switch.cpp)
   # the decompiler's OpenGL mode (deko3d translates its GLSL with uam, docs/deko3d-plan.md)
   target_compile_definitions(cemu_latte PUBLIC ENABLE_OPENGL=1)
   file(GLOB DEKO3D_SOURCES CONFIGURE_DEPENDS ${R}/gfx/deko/*.cpp)
@@ -42,6 +42,8 @@ macro(scbl_switch_executable)
   endforeach()
   dkp_add_embedded_binary_library(deko_shaders ${_dksh})
   target_link_libraries(scbl PRIVATE deko_shaders deko3d_release uamlib)
+  # abort() into the session log first (scbl/crash_switch.cpp)
+  target_link_options(scbl PRIVATE -Wl,--wrap=abort)
 
   nx_generate_nacp(${CMAKE_CURRENT_BINARY_DIR}/scbl.nacp NAME "Splinter Cell Blacklist" AUTHOR "scbl-nx"
                    VERSION "${PROJECT_VERSION}")

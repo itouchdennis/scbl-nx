@@ -14,6 +14,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 namespace render { void register_deko3d(); }  // gfx/deko/backend.cpp
+void scbl_install_crash_handler();  // scbl/crash_switch.cpp
 #endif
 #if defined(WWHD_HAS_VULKAN) || defined(WWHD_HAS_DEKO3D)
 #define SCBL_HAS_RENDERER 1
@@ -60,8 +61,9 @@ static void switch_start() {
     char name[64];
     snprintf(name, sizeof name, "logs/scbl-%04d%02d%02d-%02d%02d%02d.log", t.tm_year + 1900, t.tm_mon + 1, t.tm_mday,
              t.tm_hour, t.tm_min, t.tm_sec);
-    // (fully buffered: unbuffered or line-buffered writes to the SD card stall the threads that log)
+    // (fully buffered: core_switch.cpp's writer thread flushes it four times a second, the crash handler at once)
     if (freopen(name, "w", stderr)) setvbuf(stderr, nullptr, _IOFBF, 64 * 1024);
+    scbl_install_crash_handler();
     render::register_deko3d();
 }
 #endif
