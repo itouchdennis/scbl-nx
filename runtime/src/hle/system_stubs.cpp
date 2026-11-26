@@ -16,6 +16,10 @@ State read() {
     Source s = g_source.load();
     return s ? s() : State{};
 }
+bool pro_controller() {
+    static const bool gamepad = getenv("SCBL_GAMEPAD") && *getenv("SCBL_GAMEPAD") == '1';
+    return !gamepad;
+}
 }  // namespace pad
 
 // nn::Result: bit 31 set = failure
@@ -55,7 +59,7 @@ HLE(proc_ui, ProcUIProcessMessages) { ret(c, 0); }  // PROCUI_STATUS_IN_FOREGROU
 HLE(vpad, VPADRead) {
     // (chan, VPADStatus* buf, count, int32* error) -> samples written
     uint32_t chan = arg(c, 0), st = arg(c, 1), count = arg(c, 2), err = arg(c, 3);
-    if (chan != 0 || !st || (int32_t)count <= 0) {
+    if (chan != 0 || !st || (int32_t)count <= 0 || pad::pro_controller()) {  // Pro Controller mode: no GamePad
         if (err) st32(err, (uint32_t)-2);  // VPAD_READ_INVALID_CONTROLLER
         ret(c, 0);
         return;

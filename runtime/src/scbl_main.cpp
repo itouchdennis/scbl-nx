@@ -11,6 +11,8 @@
 #include <thread>
 #ifdef WWHD_HAS_VULKAN
 #include "gfx/renderer.h"
+#include "input.h"
+#include "scbl/pad.h"
 #endif
 
 void mem_setup_heaps(uint32_t data_end);
@@ -83,6 +85,12 @@ int main(int argc, char** argv) {
     st32(argv_arr, arg0);
 #ifdef WWHD_HAS_VULKAN
     // the window belongs to this thread (SDL); the game's main thread runs on its own
+    // the host's controllers and keyboard (SDL, input_map) are the game's controller
+    pad::set_source([] {
+        input::PadState p = input::read();
+        return pad::State{p.buttons, p.lx, p.ly, p.rx, p.ry};
+    });
+    input::set_pro_controller(pad::pro_controller());  // the host's GamePad window stays hidden then
     render::choose(argc, argv);
     render::init();
     static LoadedModule mod = m;

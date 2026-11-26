@@ -17,6 +17,10 @@ struct State {
     float lx = 0, ly = 0, rx = 0, ry = 0;  // -1..1, up positive
 };
 
+// the controller the game sees: a Wii U Pro Controller on channel 0 (default; the GamePad reads as disconnected, so
+// the game plays on the TV without the touch screen), or the GamePad (SCBL_GAMEPAD=1)
+bool pro_controller();
+
 using Source = State (*)();
 void set_source(Source source);  // the platform's reader; null: at rest
 State read();
