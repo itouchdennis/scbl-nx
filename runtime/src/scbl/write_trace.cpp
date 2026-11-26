@@ -4,6 +4,8 @@
 // store primitives (memcpy through mem::ptr: file reads, block moves) are found after each import by a shadow copy.
 // The log holds guest memory bytes: never commit or share it.
 #ifdef WWHD_WRITE_WATCH
+#include <execinfo.h>
+
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -37,13 +39,54 @@ bool in(uint32_t ea, unsigned n) { return ea < g_lo + g_n && ea + n > g_lo; }
 void sync_shadow() { memcpy(g_shadow.data(), mem::ptr(g_lo), g_n); }
 }  // namespace
 
+// SCBL_WW_VALUE=XXXXXXXX: watch every store of that 32 bit value in the window (any size of window), no lock
+static uint32_t value_watch() {
+    static const uint32_t v = getenv("SCBL_WW_VALUE") ? (uint32_t)strtoul(getenv("SCBL_WW_VALUE"), nullptr, 16) : 0;
+    return v;
+}
 extern "C" [[gnu::noinline]] void wwhd_ww_store(uint32_t ea, const void* bytes, unsigned n) {
     void* ra = __builtin_return_address(0);
+    if (uint32_t want = value_watch()) {
+        memcpy(mem::ptr(ea), bytes, n);
+        for (unsigned i = 0; i + 4 <= n; i += 4) {
+            uint32_t w = (uint32_t)mem::ptr(ea)[i] << 24 | mem::ptr(ea)[i + 1] << 16 | mem::ptr(ea)[i + 2] << 8 | mem::ptr(ea)[i + 3];
+            if (w != want) continue;
+            std::lock_guard<std::mutex> lk(g_m);
+            setup();
+            void* frames[24];
+            int k = backtrace(frames, 24);
+            fprintf(g_out, "value %08X at %08X thread %08X chain", w, ea + i, threads::current_thread());
+            for (int j = 1; j < k; j++) fprintf(g_out, " %p", frames[j]);
+            fprintf(g_out, "\n");
+            fflush(g_out);
+        }
+        return;
+    }
     std::lock_guard<std::mutex> lk(g_m);
     memcpy(mem::ptr(ea), bytes, n);
     if (!setup() || !in(ea, n)) return;
     uint32_t v = 0;
     for (unsigned i = 0; i < n; i++) v = (v << 8) | mem::ptr(ea)[i];
+    // SCBL_WW_ODD=1: only values that are no aligned MEM2 address (a heap's pointers), with the host call chain
+    static const bool odd = getenv("SCBL_WW_ODD") && *getenv("SCBL_WW_ODD") == '1';
+    if (odd) {
+        auto ok_word = [](uint32_t w) { return w == 0 || ((w & 7) == 0 && w >= 0x10000000 && w < 0x50000000); };
+        bool fine = true;
+        for (unsigned i = 0; i + 4 <= n; i += 4) {
+            uint32_t w = (uint32_t)mem::ptr(ea)[i] << 24 | mem::ptr(ea)[i + 1] << 16 | mem::ptr(ea)[i + 2] << 8 | mem::ptr(ea)[i + 3];
+            fine = fine && ok_word(w);
+        }
+        if (n < 4) fine = true;
+        if (fine) { sync_shadow(); return; }
+        void* frames[24];
+        int k = backtrace(frames, 24);
+        fprintf(g_out, "odd %08X = %08X thread %08X chain", ea, v, threads::current_thread());
+        for (int i = 1; i < k; i++) fprintf(g_out, " %p", frames[i]);
+        fprintf(g_out, "\n");
+        fflush(g_out);
+        sync_shadow();
+        return;
+    }
     fprintf(g_out, "store %08X n%u = %0*X thread %08X ra %p\n", ea, n, n * 2, v, threads::current_thread(), ra);
     fflush(g_out);
     sync_shadow();

@@ -234,6 +234,8 @@ void fs_stats(uint64_t& calls, uint64_t& ns) {
     ns = g_fs_ns.load(std::memory_order_relaxed);
 }
 
+void scbl_note_host_write(const char* what, uint32_t dst, uint32_t n, uint32_t lr);  // scbl/heap_check.cpp
+
 // ---------------------------------------------------------------- FS
 HLE(coreinit, FSInit) {}
 HLE(coreinit, FSShutdown) {}
@@ -270,6 +272,7 @@ HLE(coreinit, FSReadFile) {
         HostFsCall call;  // the calling thread waits for the disc; others on its core run
         n = fread(mem::ptr(dst), 1, (size_t)size * count, f);
     }
+    scbl_note_host_write("FSReadFile", dst, (uint32_t)n, c->lr);
     ret(c, (uint32_t)(n / size));
 }
 
@@ -385,6 +388,7 @@ HLE(coreinit, FSReadFileWithPos) {
         if (fseeko(f, (off_t)pos, SEEK_SET) != 0) { ret(c, 0); return; }
         n = fread(mem::ptr(dst), 1, (size_t)size * count, f);
     }
+    scbl_note_host_write("FSReadFileWithPos", dst, (uint32_t)n, c->lr);
     ret(c, (uint32_t)(n / size));
 }
 HLE(coreinit, FSMakeDir) {

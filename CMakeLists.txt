@@ -47,7 +47,7 @@ set(RUNTIME_SOURCES
   ${R}/hle/fs.cpp ${R}/hle/fs_problems.cpp ${R}/hle/padscore.cpp ${R}/hle/swkbd.cpp ${R}/hle/system_stubs.cpp
   ${R}/hle/ax.cpp
   ${R}/game_clock.cpp ${R}/native_quiescence.cpp ${R}/crash_memory.cpp ${R}/fixed_seed.cpp ${R}/main_profile.cpp
-  ${R}/write_watch.cpp ${R}/scbl/stubs.cpp ${R}/scbl/write_trace.cpp ${R}/hle/scbl_coreinit.cpp ${R}/hle/scbl_offline.cpp
+  ${R}/write_watch.cpp ${R}/scbl/stubs.cpp ${R}/scbl/write_trace.cpp ${R}/scbl/heap_check.cpp ${R}/hle/scbl_coreinit.cpp ${R}/hle/scbl_offline.cpp
   ${R}/render_prof.cpp ${R}/perf_metrics.cpp)
 file(GLOB GX2_SOURCES CONFIGURE_DEPENDS ${R}/gx2/*.cpp)
 list(APPEND GX2_SOURCES ${R}/scbl/null_backend.cpp)

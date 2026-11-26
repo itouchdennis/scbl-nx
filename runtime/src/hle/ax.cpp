@@ -636,14 +636,16 @@ void frame_thread() {
         }
         bool took = threads::ensure_core();  // callbacks run guest code
         update_output_mode();  // the game's faders: TV, or TV + GamePad (Off-TV Play)
-        run_aux_callbacks(c);
+        if (!getenv("SCBL_AX_NOCB")) run_aux_callbacks(c);
         uint32_t cbs[64];
         {
             std::lock_guard<std::mutex> lk(g_ax_mutex);
             memcpy(cbs, g_app_frame_cb, sizeof cbs);
         }
+        // (scbl-nx) a test: SCBL_AX_NOCB=1 leaves the game's frame and aux callbacks out
+        static const bool no_cb = getenv("SCBL_AX_NOCB") && *getenv("SCBL_AX_NOCB") == '1';
         for (uint32_t cb : cbs)
-            if (cb) guest_call(c, cb);
+            if (cb && !no_cb) guest_call(c, cb);
         store_aux_input();
         output_frame(c);
         if (took) threads::release_core();
