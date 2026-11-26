@@ -1,3 +1,4 @@
+#include "../../gx2/occlusion.h"
 #include "background_shaders.h"
 #include "vertex_cpu_policy.h"
 #include "dynres.h"
@@ -1090,6 +1091,17 @@ VkCommandBuffer command_buffer() {
     } else vk_check(vkBeginCommandBuffer(R.cmd, &bi), "begin command buffer");
     R.recording = true;
     begin_overlay_gpu_queries(R.cmd, R.submissions[R.activeSubmission]);
+    {  // (scbl-nx) the GX2 occlusion queries of this command buffer (gx2/occlusion.h)
+      auto& slot = R.submissions[R.activeSubmission];
+      slot.occlusionUsed = 0;
+      if (!slot.occlusionQueries) {
+        VkQueryPoolCreateInfo info{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+        info.queryType = VK_QUERY_TYPE_OCCLUSION;
+        info.queryCount = Renderer::Submission::maxOcclusion;
+        if (vkCreateQueryPool(R.device, &info, nullptr, &slot.occlusionQueries) != VK_SUCCESS) slot.occlusionQueries = VK_NULL_HANDLE;
+      }
+      if (slot.occlusionQueries) record::vkCmdResetQueryPool(R.cmd, slot.occlusionQueries, 0, Renderer::Submission::maxOcclusion);
+    }
     // dynamic resolution (dynres.h) times every command buffer on the GPU while it is on
     bool dynresTiming = false;
     if (dynres::on() && timestamp_capable(R.gpuTimestampValidBits, R.properties.limits.timestampPeriod)) {
@@ -1256,6 +1268,8 @@ bool begin_exact_preparation() {
 }
 static void destroy_unsubmitted_slot(Renderer::Submission& slot) {
   if(slot.timestampQueries) vkDestroyQueryPool(R.device,slot.timestampQueries,nullptr);
+  if(slot.occlusionQueries) vkDestroyQueryPool(R.device,slot.occlusionQueries,nullptr);
+  slot.occlusionQueries=VK_NULL_HANDLE;
   const auto destroyDescriptors=reinterpret_cast<PFN_vkDestroyDescriptorPool>(vkGetDeviceProcAddr(R.device,"vkDestroyDescriptorPool"));
   const auto destroyFence=reinterpret_cast<PFN_vkDestroyFence>(vkGetDeviceProcAddr(R.device,"vkDestroyFence"));
   const auto destroyCommands=reinterpret_cast<PFN_vkDestroyCommandPool>(vkGetDeviceProcAddr(R.device,"vkDestroyCommandPool"));
@@ -4913,6 +4927,8 @@ static void init_device(std::vector<const char *> extensions,
   vk_check(vkCreateDevice(R.physicalDevice, &di, nullptr, &R.device),
            "create Vulkan device");
   load_device_functions(R.device, R.dynamicRenderingKHR, R.renderPasses);
+  // (scbl-nx) GX2 occlusion queries are counted by this renderer (gx2/occlusion.h); SCBL_NO_QUERIES=1: all visible
+  occlusion::set_supported(!(getenv("SCBL_NO_QUERIES") && *getenv("SCBL_NO_QUERIES") == '1'));
   VkPhysicalDeviceDriverProperties driver{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
   if (deviceApi >= VK_API_VERSION_1_2 || has_extension(des, VK_KHR_DRIVER_PROPERTIES_EXTENSION_NAME)) {
     VkPhysicalDeviceProperties2 props{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};

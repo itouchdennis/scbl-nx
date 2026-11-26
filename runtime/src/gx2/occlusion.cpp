@@ -1,0 +1,92 @@
+// (scbl-nx) GX2 occlusion queries: see occlusion.h
+#include "occlusion.h"
+
+#include <atomic>
+#include <mutex>
+#include <unordered_map>
+
+namespace occlusion {
+namespace {
+
+struct Query {
+    uint32_t generation = 0;
+    uint32_t pending = 0;  // draws whose samples have not come back yet
+    bool ended = false;    // the render thread got the end
+    bool ready = true;
+    uint64_t samples = 0;
+    uint32_t polls = 0;    // polls while not ready (a stalled query gives up, below)
+};
+std::mutex g_mutex;
+std::unordered_map<uint32_t, Query> g_queries;
+std::atomic<bool> g_supported{false};
+Token g_active;  // render thread only
+
+void finish_if_done(Query& q) {
+    if (q.ended && !q.pending) q.ready = true;
+}
+
+}  // namespace
+
+void set_supported(bool on) { g_supported = on; }
+bool supported() { return g_supported; }
+
+uint32_t guest_begin(uint32_t data) {
+    std::lock_guard<std::mutex> lk(g_mutex);
+    Query& q = g_queries[data];
+    q.generation++;
+    q.pending = 0;
+    q.ended = false;
+    q.ready = false;
+    q.samples = 0;
+    q.polls = 0;
+    return q.generation;
+}
+
+bool guest_result(uint32_t data, uint64_t& samples) {
+    std::lock_guard<std::mutex> lk(g_mutex);
+    auto it = g_queries.find(data);
+    if (it == g_queries.end()) { samples = 0; return true; }  // never begun
+    Query& q = it->second;
+    if (!q.ready) {
+        // a query whose draws never come back (a renderer path without queries, a lost submission) must not stall a
+        // game that waits for it: after many polls it counts as visible
+        if (++q.polls < 4000) return false;
+        q.ready = true;
+        q.samples = 0x10000;
+    }
+    samples = q.samples;
+    return true;
+}
+
+void render_op(uint32_t begin, uint32_t data, uint32_t generation) {
+    if (begin) { g_active = Token{data, generation}; return; }
+    // the end belongs to the begin the render thread saw last at this address (the game may already have begun the
+    // next one on its thread)
+    if (g_active.data != data) return;
+    generation = g_active.generation;
+    g_active = Token{};
+    std::lock_guard<std::mutex> lk(g_mutex);
+    auto it = g_queries.find(data);
+    if (it == g_queries.end() || it->second.generation != generation) return;
+    it->second.ended = true;
+    finish_if_done(it->second);
+}
+
+Token active() { return g_active; }
+
+void add_pending(const Token& t) {
+    std::lock_guard<std::mutex> lk(g_mutex);
+    auto it = g_queries.find(t.data);
+    if (it != g_queries.end() && it->second.generation == t.generation) it->second.pending++;
+}
+
+void add_result(const Token& t, uint64_t samples) {
+    std::lock_guard<std::mutex> lk(g_mutex);
+    auto it = g_queries.find(t.data);
+    if (it == g_queries.end() || it->second.generation != t.generation || !it->second.pending) return;
+    it->second.samples += samples;
+    it->second.pending--;
+    finish_if_done(it->second);
+}
+
+}  // namespace occlusion

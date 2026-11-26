@@ -1,3 +1,4 @@
+#include "occlusion.h"
 #include "gfx/depth_peek.h"
 #include "platform/present_observer.h"
 #include "platform/r5_slow_render.h"
@@ -1158,6 +1159,7 @@ static void execute_op(Op op, const uint32* p, uint32 n) {
     case OP_SET_CONTEXT: set_context(p[0]); break;
     case OP_INVALIDATE: render::invalidate(p[0], p[1], p[2]); break;
     case OP_EXPAND_COLOR: case OP_EXPAND_DEPTH: break;  // MSAA/HiZ decompression: nothing to do on the host
+    case OP_QUERY: occlusion::render_op(p[0], p[1], p[2]); break;
     case OP_PEEK_Z: render::peek_z(p, n); break;  // answered (gfx::depth_peek) when its copy completes
     case OP_FLUSH: render::guest_flush(); break;  // Vulkan: asynchronous submission
     case OP_DRAW_DONE:
@@ -2091,11 +2093,22 @@ HLE(gx2, GX2WaitTimeStamp) {
     render_sync(kSyncDrawDone);
     ret(c, 1);
 }
-// occlusion queries: everything is visible (the renderer has no queries yet)
-HLE(gx2, GX2QueryBegin) {}
-HLE(gx2, GX2QueryEnd) {}
+// occlusion queries (occlusion.h): counted by the renderer when it can, else everything is visible
+// (type, GX2QueryData*): types 0 and 2 are occlusion queries (CPU and GPU readable); the stream-out ones count nothing
+static bool occlusion_type(uint32_t type) { return type == 0 || type == 2; }
+HLE(gx2, GX2QueryBegin) {
+    if (!occlusion::supported() || !occlusion_type(arg(c, 0)) || !arg(c, 1)) return;
+    uint32_t generation = occlusion::guest_begin(arg(c, 1));
+    emit(OP_QUERY, {1u, arg(c, 1), generation});
+}
+HLE(gx2, GX2QueryEnd) {
+    if (!occlusion::supported() || !occlusion_type(arg(c, 0)) || !arg(c, 1)) return;
+    emit(OP_QUERY, {0u, arg(c, 1), 0u});  // (the render thread ends the query begun last at this address)
+}
 HLE(gx2, GX2QueryGetOcclusionResult) {  // (query, u64* samples) -> whether the result is ready
-    if (arg(c, 1)) { st32(arg(c, 1), 0); st32(arg(c, 1) + 4, 0x10000); }
+    uint64_t samples = 0x10000;
+    if (occlusion::supported() && !occlusion::guest_result(arg(c, 0), samples)) { ret(c, 0); return; }
+    if (arg(c, 1)) { st32(arg(c, 1), uint32_t(samples >> 32)); st32(arg(c, 1) + 4, uint32_t(samples)); }
     ret(c, 1);
 }
 // copies with rectangles, MSAA resolves and depth-to-texture conversions: the whole surface, as GX2CopySurface

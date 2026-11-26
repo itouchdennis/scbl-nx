@@ -1,3 +1,4 @@
+#include "../../gx2/occlusion.h"
 #include <unistd.h>
 #include "vertex_cpu_policy.h"
 #include <set>
@@ -3709,6 +3710,18 @@ void draw(const uint32_t *r, uint32_t prim, uint32_t count, uint32_t indexType,
   state.stencilValid = true;
   rprof::mark(rprof::kRecord);
   rprof::UploadKind indexUploads(rprof::kUpIndex);
+  // (scbl-nx) a draw inside a GX2 occlusion query counts its samples in a Vulkan query of its own (gx2/occlusion.h)
+  const occlusion::Token occToken = occlusion::active();
+  VkQueryPool occPool = VK_NULL_HANDLE;
+  uint32_t occIndex = 0;
+  if (occToken) {
+    auto& slot = R.submissions[R.activeSubmission];
+    if (slot.occlusionQueries && slot.occlusionUsed < Renderer::Submission::maxOcclusion) {
+      occPool = slot.occlusionQueries;
+      occIndex = slot.occlusionUsed++;
+      record::emit_owned([=] { gfxvk::vkCmdBeginQuery(cmd, occPool, occIndex, 0); });
+    }
+  }
   if (replay) {
     static const bool skipVertexBinds = [] {
       const char* e = std::getenv("WWHD_VK_SKIP_VERTEX_BINDS");
@@ -3924,6 +3937,16 @@ void draw(const uint32_t *r, uint32_t prim, uint32_t count, uint32_t indexType,
     const auto drawCount=indices.size(); if(deferredPipelineDraw) { auto* pipeline=&p; record::emit_owned([=] { if(pipeline->pipeline) gfxvk::vkCmdDrawIndexed(cmd, drawCount, instances, 0, int32_t(baseVertex), 0); }); }
     else record::vkCmdDrawIndexed(cmd, indices.size(), instances, 0, int32_t(baseVertex), 0);
   }
+  }
+  if (occPool) {
+    record::emit_owned([=] { gfxvk::vkCmdEndQuery(cmd, occPool, occIndex); });
+    occlusion::add_pending(occToken);
+    R.completions.push_back([=] {
+      uint64_t samples = 0;
+      if (vkGetQueryPoolResults(R.device, occPool, occIndex, 1, sizeof samples, &samples, sizeof samples,
+                                VK_QUERY_RESULT_64_BIT) != VK_SUCCESS) samples = 0x10000;
+      occlusion::add_result(occToken, samples);
+    });
   }
   if(R.gpuPassTimestampsEnabled) gpu_count_render_draw();
   for (auto *color : colors)

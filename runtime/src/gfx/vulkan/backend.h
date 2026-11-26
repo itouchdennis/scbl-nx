@@ -221,6 +221,9 @@ struct Renderer {
   VkFence fence=VK_NULL_HANDLE;
   VkDescriptorPool descriptorPool=VK_NULL_HANDLE;
   VkQueryPool timestampQueries=VK_NULL_HANDLE;
+  VkQueryPool occlusionQueries=VK_NULL_HANDLE; // (scbl-nx) GX2 occlusion queries, one per draw (gx2/occlusion.h)
+  uint32_t occlusionUsed=0;
+  static constexpr uint32_t maxOcclusion=512;
   bool timestampRecorded=false;
   bool dynresTiming=false; // the two timestamps were recorded for dynamic resolution (dynres.h)
   uint64_t timestampFrame=0;
