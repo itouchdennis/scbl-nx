@@ -65,16 +65,25 @@ HLE(gx2, GX2SetStreamOutEnable) {
 
 // ---------------------------------------------------------------- surfaces
 static GX2Surface* surface(uint32 a) { return (GX2Surface*)mem::ptr(a); }
-HLE(gx2, GX2GetSurfaceFormatBits) { ret(c, GetFormatBits((E_GX2SURFFMT)arg(c, 0))); }
+// (as Cemu has them) the bits of one texel: a compressed format's block bits over its 4x4 texels
+HLE(gx2, GX2GetSurfaceFormatBits) {
+    E_GX2SURFFMT f = (E_GX2SURFFMT)arg(c, 0);
+    uint32 bits = GetFormatBits(f);
+    if (IsCompressedFormat(f)) bits /= 16;
+    ret(c, bits);
+}
 HLE(gx2, GX2GetSurfaceMipPitch) {
     LatteAddrLib::AddrSurfaceInfo_OUT out{};
     gx2calc::CalculateSurfaceInfo(surface(arg(c, 0)), arg(c, 1), &out);
     ret(c, out.pitch);
 }
+// one slice of the level: AA samples x bytes per element x height x pitch. (Not the address library's sliceSize: for
+// thick tiling that spans its four slices, and Blacklist filled its volume noise texture past the buffer's end.)
 HLE(gx2, GX2GetSurfaceMipSliceSize) {
+    GX2Surface* s = surface(arg(c, 0));
     LatteAddrLib::AddrSurfaceInfo_OUT out{};
-    gx2calc::CalculateSurfaceInfo(surface(arg(c, 0)), arg(c, 1), &out);
-    ret(c, out.sliceSize);
+    gx2calc::CalculateSurfaceInfo(s, arg(c, 1), &out);
+    ret(c, (1u << (uint32)s->aa) * (out.bpp >> 3) * out.height * out.pitch);
 }
 
 // GX2R surfaces: the image and its mips in one block of the default heap. resFlag keeps the GX2R flags;

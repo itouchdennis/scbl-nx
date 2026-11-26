@@ -227,10 +227,24 @@ void ppc_mod_run(Cpu* c);
 
 /* ---- memory ---- */
 static inline uint8_t* ppc_ptr(uint32_t ea) { return PPC_MEM_BASE + ea; }
+/* (scbl-nx) Every guest access is volatile, as Tekken Tag 2's recompilation has it: guest memory is shared between
+ * guest threads (and the runtime), so the compiler must perform each load and store the guest code performs, in
+ * program order, and must not keep memory in registers or merge accesses (a flag another thread sets, a lock-free
+ * structure's fields). x86 and ARM64 do the unaligned accesses natively. SCBL_PLAIN_MEM=1 at build time: plain. */
+typedef uint16_t ppc_u16a __attribute__((aligned(1), may_alias));
+typedef uint32_t ppc_u32a __attribute__((aligned(1), may_alias));
+typedef uint64_t ppc_u64a __attribute__((aligned(1), may_alias));
+#ifndef SCBL_PLAIN_MEM
+static inline uint8_t ld8(uint32_t ea) { return *(const volatile uint8_t*)ppc_ptr(ea); }
+static inline uint16_t ld16(uint32_t ea) { return __builtin_bswap16(*(const volatile ppc_u16a*)ppc_ptr(ea)); }
+static inline uint32_t ld32(uint32_t ea) { return __builtin_bswap32(*(const volatile ppc_u32a*)ppc_ptr(ea)); }
+static inline uint64_t ld64(uint32_t ea) { return __builtin_bswap64(*(const volatile ppc_u64a*)ppc_ptr(ea)); }
+#else
 static inline uint8_t ld8(uint32_t ea) { return *ppc_ptr(ea); }
 static inline uint16_t ld16(uint32_t ea) { uint16_t v; memcpy(&v, ppc_ptr(ea), 2); return __builtin_bswap16(v); }
 static inline uint32_t ld32(uint32_t ea) { uint32_t v; memcpy(&v, ppc_ptr(ea), 4); return __builtin_bswap32(v); }
 static inline uint64_t ld64(uint32_t ea) { uint64_t v; memcpy(&v, ppc_ptr(ea), 8); return __builtin_bswap64(v); }
+#endif
 /* Local diagnostic (not for releases; CMake -DWWHD_WRITE_WATCH=ON, runtime/src/guest_write_watch.cpp): every store into the
  * blocks named by WWHD_WW_WINDOWS goes through a noinline function whose return address is the exact writer. Without the
  * define these are the plain stores and the code is unchanged. */
@@ -250,6 +264,11 @@ static inline __attribute__((always_inline)) void st8(uint32_t ea, uint8_t v) { 
 static inline __attribute__((always_inline)) void st16(uint32_t ea, uint16_t v) { v = __builtin_bswap16(v); if (WWHD_WW_HIT(ea, 2)) wwhd_ww_store(ea, &v, 2); else memcpy(ppc_ptr(ea), &v, 2); }
 static inline __attribute__((always_inline)) void st32(uint32_t ea, uint32_t v) { v = __builtin_bswap32(v); if (WWHD_WW_HIT(ea, 4)) wwhd_ww_store(ea, &v, 4); else memcpy(ppc_ptr(ea), &v, 4); }
 static inline __attribute__((always_inline)) void st64(uint32_t ea, uint64_t v) { v = __builtin_bswap64(v); if (WWHD_WW_HIT(ea, 8)) wwhd_ww_store(ea, &v, 8); else memcpy(ppc_ptr(ea), &v, 8); }
+#elif !defined(SCBL_PLAIN_MEM)
+static inline void st8(uint32_t ea, uint8_t v) { *(volatile uint8_t*)ppc_ptr(ea) = v; }
+static inline void st16(uint32_t ea, uint16_t v) { *(volatile ppc_u16a*)ppc_ptr(ea) = __builtin_bswap16(v); }
+static inline void st32(uint32_t ea, uint32_t v) { *(volatile ppc_u32a*)ppc_ptr(ea) = __builtin_bswap32(v); }
+static inline void st64(uint32_t ea, uint64_t v) { *(volatile ppc_u64a*)ppc_ptr(ea) = __builtin_bswap64(v); }
 #else
 static inline void st8(uint32_t ea, uint8_t v) { *ppc_ptr(ea) = v; }
 static inline void st16(uint32_t ea, uint16_t v) { v = __builtin_bswap16(v); memcpy(ppc_ptr(ea), &v, 2); }

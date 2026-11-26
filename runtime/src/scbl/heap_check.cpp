@@ -3,6 +3,7 @@
 // At the first operation that breaks this, the last operations (caller, thread, pointer, size) and the guest call
 // chain are logged. Without the variable the hooks only call the game's functions.
 #include <atomic>
+#include <fcntl.h>
 #include <cstdlib>
 #include <map>
 #include <mutex>
@@ -11,6 +12,8 @@
 
 extern "C" void f_0206D46C_orig(Cpu* c);  // Gear::MemAllocDl283::Alloc(this, size)
 extern "C" void f_0206DCB4_orig(Cpu* c);  // Gear::MemAllocDl283::Free(this, ptr)
+
+static void live_over(uint32_t a);  // below
 
 namespace {
 
@@ -109,6 +112,8 @@ void check(Cpu* c, uint32_t m, const char* after, uint32_t chunk = 0) {
         LOG("[heap]   %c heap %08X %s %08X -> %08X  lr %08X thread %08X", o.kind, o.self, o.kind == 'A' ? "size" : "ptr ",
             o.arg, o.result, o.lr, o.thread);
     }
+    live_over(what);
+    if (what >= 0x10000) live_over(ld32(what + 8));
     for (uint32_t chunk : {what, what >= 0x10000 ? ld32(what + 8) : 0u}) {
         uint32_t hn = g_host_next.load();
         for (uint32_t k = hn > kHostRing ? hn - kHostRing : 0; k < hn; k++) {
@@ -180,8 +185,11 @@ void check_free_overlap(const char* what, uint32_t dst, uint32_t n, uint32_t lr)
     }
 }
 
+static void live_overrun(const char* what, uint32_t dst, uint32_t n, uint32_t lr);  // below
+
 void scbl_note_host_write(const char* what, uint32_t dst, uint32_t n, uint32_t lr) {
     if (!on() || !n) return;
+    live_overrun(what, dst, n, lr);
     check_free_overlap(what, dst, n, lr);
     uint32_t i = g_host_next.fetch_add(1) % kHostRing;
     g_host[i] = {what, dst, n, lr, threads::current_thread()};
@@ -190,12 +198,70 @@ void scbl_note_host_write(const char* what, uint32_t dst, uint32_t n, uint32_t l
 // live blocks of the outermost calls (Alloc, AllocAligned, Realloc*): a Free of a pointer inside one of them, not at
 // its start, is the game freeing memory it never got (dlmalloc then reads the block's data as a chunk header)
 static std::mutex g_live_m;
-static std::map<uint32_t, std::pair<uint32_t, uint32_t>> g_live;  // ptr -> (size, lr)
+struct Live { uint32_t size, lr, heap; };
+static std::map<uint32_t, Live> g_live;  // ptr -> block
 static thread_local int t_depth = 0;
-static void live_add(uint32_t p, uint32_t size, uint32_t lr) {
+static void guard_arm(uint32_t p, uint32_t size);  // below
+static void live_add(uint32_t p, uint32_t size, uint32_t lr, uint32_t heap) {
     if (!p) return;
+    guard_arm(p, size);
     std::lock_guard<std::mutex> lk(g_live_m);
-    g_live[p] = {size, lr};
+    // a block given out over a live one: the allocator's bookkeeping is broken already (logged once per caller pair)
+    auto check_one = [&](std::map<uint32_t, Live>::iterator it) {
+        if (it == g_live.end() || it->first == p) return;
+        if (it->first < p + size && p < it->first + it->second.size) {
+            static uint32_t said[64];
+            static int nsaid = 0;
+            uint32_t key = lr ^ (it->second.lr << 1);
+            for (int i = 0; i < nsaid; i++)
+                if (said[i] == key) return;
+            if (nsaid < 64) said[nsaid++] = key;
+            LOG("[heap] new block %08X+%X (heap %08X lr %08X) over the live %08X+%X (heap %08X lr %08X)", p, size, heap, lr,
+                it->first, it->second.size, it->second.heap, it->second.lr);
+        }
+    };
+    auto next = g_live.lower_bound(p);
+    check_one(next);
+    if (next != g_live.begin()) check_one(std::prev(next));
+    g_live[p] = {size, lr, heap};
+}
+// a host write that starts in a live block and runs past its end (+4: the next chunk's prev_foot is usable)
+static void live_overrun(const char* what, uint32_t dst, uint32_t n, uint32_t lr) {
+    std::lock_guard<std::mutex> lk(g_live_m);
+    auto in = g_live.upper_bound(dst);
+    if (in == g_live.begin()) return;
+    --in;
+    uint32_t end = in->first + in->second.size;
+    if (dst >= end || dst + n <= end + 4) return;
+    static uint32_t said[64];
+    static int nsaid = 0;
+    for (int i = 0; i < nsaid; i++)
+        if (said[i] == lr) return;
+    if (nsaid < 64) said[nsaid++] = lr;
+    LOG("[heap] %s %08X+%X lr %08X thread %08X runs %X past the live block %08X+%X (heap %08X, allocated lr %08X)", what,
+        dst, n, lr, threads::current_thread(), dst + n - end, in->first, in->second.size, in->second.heap, in->second.lr);
+    if (Cpu* c = threads::current()) {
+        char chain[256];
+        int len = snprintf(chain, sizeof chain, "[heap]   calls: %08X", c->lr);
+        for (uint32_t sp = c->r[1], k = 0; k < 12 && sp >= 0x10000; k++) {
+            uint32_t prev = ld32(sp);
+            if (!prev || prev <= sp) break;
+            len += snprintf(chain + len, sizeof chain - len, " <- %08X", ld32(prev + 4));
+            sp = prev;
+        }
+        LOG("%s", chain);
+    }
+}
+
+// the live block over `a`, logged
+static void live_over(uint32_t a) {
+    std::lock_guard<std::mutex> lk(g_live_m);
+    auto in = g_live.upper_bound(a);
+    if (in == g_live.begin()) return;
+    --in;
+    if (a < in->first + in->second.size + 8)
+        LOG("[heap]   %08X is in the live block %08X+%X of heap %08X (allocated lr %08X)", a, in->first, in->second.size,
+            in->second.heap, in->second.lr);
 }
 static void live_free(Cpu* c, uint32_t p, uint32_t lr) {
     if (!p) return;
@@ -205,14 +271,14 @@ static void live_free(Cpu* c, uint32_t p, uint32_t lr) {
     auto in = g_live.upper_bound(p);
     if (in == g_live.begin()) return;
     --in;
-    if (p >= in->first + in->second.first) return;  // unknown, but inside nothing we track
+    if (p >= in->first + in->second.size) return;  // unknown, but inside nothing we track
     static uint32_t said[64];
     static int nsaid = 0;
     for (int i = 0; i < nsaid; i++)
         if (said[i] == lr) return;
     if (nsaid < 64) said[nsaid++] = lr;
     LOG("[heap] Free(%08X) lr %08X thread %08X: inside the live block %08X+%X (allocated lr %08X)", p, lr,
-        threads::current_thread(), in->first, in->second.first, in->second.second);
+        threads::current_thread(), in->first, in->second.size, in->second.lr);
     char chain[256];
     int len = snprintf(chain, sizeof chain, "[heap]   calls: %08X", c->lr);
     for (uint32_t sp = c->r[1], k = 0; k < 14 && sp >= 0x10000; k++) {
@@ -252,7 +318,7 @@ extern "C" void hook_0206D46C(Cpu* c) {
     if (!on()) { f_0206D46C_orig(c); return; }
     uint32_t self = c->r[3], size = c->r[4], lr = c->lr;
     f_0206D46C_orig(c);
-    if (!t_depth) live_add(c->r[3], size, lr);
+    if (!t_depth) live_add(c->r[3], size, lr, self);
     note('A', self, size, c->r[3], lr);
     check(c, self, "Alloc", c->r[3] ? c->r[3] - 8 : 0);
 }
@@ -348,7 +414,7 @@ extern "C" void hook_0206E180(Cpu* c) {
     t_depth++;
     f_0206E180_orig(c);
     t_depth--;
-    if (!t_depth) live_add(c->r[3], size, lr);
+    if (!t_depth) live_add(c->r[3], size, lr, self);
     note('L', self, size | (align << 24), c->r[3], lr);
     check(c, self, "AllocAligned", c->r[3] ? c->r[3] - 8 : 0);
 }
@@ -361,7 +427,7 @@ extern "C" void hook_0206E530(Cpu* c) {
     t_depth++;
     f_0206E530_orig(c);
     t_depth--;
-    if (!t_depth && c->r[3]) { live_free(c, ptr, lr); live_add(c->r[3], want, lr); }
+    if (!t_depth && c->r[3]) { live_free(c, ptr, lr); live_add(c->r[3], want, lr, self); }
     note('R', self, ptr, c->r[3], lr);
     check(c, self, "Realloc", c->r[3] ? c->r[3] - 8 : 0);
 }
@@ -374,7 +440,88 @@ extern "C" void hook_0206E740(Cpu* c) {
     t_depth++;
     f_0206E740_orig(c);
     t_depth--;
-    if (!t_depth && c->r[3]) { live_free(c, ptr, lr); live_add(c->r[3], want, lr); }
+    if (!t_depth && c->r[3]) { live_free(c, ptr, lr); live_add(c->r[3], want, lr, self); }
     note('Q', self, ptr, c->r[3], lr);
     check(c, self, "ReallocAligned", c->r[3] ? c->r[3] - 8 : 0);
 }
+
+// SCBL_GUARD=BLOCK:SIZE:ADDR:LEN (hex): once the block BLOCK+SIZE is given out, writes to [ADDR, ADDR+LEN) are caught
+// with the page write-protected: each write to the page faults, is let through one instruction (x86 trap flag) and the
+// page is protected again; the ones in the range are logged with the host call chain (addr2line names the f_XXXXXXXX).
+// A diagnostic for a guest store that overruns a block (Linux x86-64 only).
+#if defined(__linux__) && defined(__x86_64__)
+#include <execinfo.h>
+#include <signal.h>
+#include <sys/mman.h>
+#include <ucontext.h>
+#include <unistd.h>
+namespace {
+uint32_t g_guard_block = 0, g_guard_size = 0, g_guard_lo = 0, g_guard_len = 0;
+std::atomic<bool> g_guard_armed{false};
+uint8_t* g_guard_page = nullptr;
+struct sigaction g_old_segv, g_old_trap;
+thread_local bool t_stepping = false;
+int g_guard_log = -1;
+std::atomic<int> g_guard_hits{0};
+
+void guard_segv(int sig, siginfo_t* si, void* ctx) {
+    uint8_t* a = (uint8_t*)si->si_addr;
+    if (!g_guard_page || a < g_guard_page || a >= g_guard_page + 4096) {  // not ours: the previous handler
+        if (g_old_segv.sa_flags & SA_SIGINFO) g_old_segv.sa_sigaction(sig, si, ctx);
+        else if (g_old_segv.sa_handler != SIG_DFL && g_old_segv.sa_handler != SIG_IGN) g_old_segv.sa_handler(sig);
+        else { signal(SIGSEGV, SIG_DFL); raise(SIGSEGV); }
+        return;
+    }
+    uint32_t ea = (uint32_t)(a - PPC_MEM_BASE);
+    if (ea >= g_guard_lo && ea < g_guard_lo + g_guard_len && g_guard_hits.fetch_add(1) < 64 && g_guard_log >= 0) {
+        char line[96];
+        int n = snprintf(line, sizeof line, "guard write %08X thread %08X chain", ea, threads::current_thread());
+        write(g_guard_log, line, n);
+        void* frames[20];
+        int k = backtrace(frames, 20);
+        for (int i = 0; i < k; i++) { n = snprintf(line, sizeof line, " %p", frames[i]); write(g_guard_log, line, n); }
+        write(g_guard_log, "\n", 1);
+    }
+    mprotect(g_guard_page, 4096, PROT_READ | PROT_WRITE);
+    ((ucontext_t*)ctx)->uc_mcontext.gregs[REG_EFL] |= 0x100;  // one instruction, then SIGTRAP
+    t_stepping = true;
+}
+void guard_trap(int sig, siginfo_t* si, void* ctx) {
+    if (!t_stepping) {
+        if (g_old_trap.sa_flags & SA_SIGINFO) g_old_trap.sa_sigaction(sig, si, ctx);
+        return;
+    }
+    t_stepping = false;
+    ((ucontext_t*)ctx)->uc_mcontext.gregs[REG_EFL] &= ~0x100;
+    mprotect(g_guard_page, 4096, PROT_READ);
+}
+}  // namespace
+
+int main(int, char**);
+static void guard_setup() {
+    static bool done = false;
+    if (done) return;
+    done = true;
+    const char* e = getenv("SCBL_GUARD");
+    if (!e || sscanf(e, "%x:%x:%x:%x", &g_guard_block, &g_guard_size, &g_guard_lo, &g_guard_len) != 4) return;
+    g_guard_log = open("guard.log", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    char line[64];
+    int n = snprintf(line, sizeof line, "main %p\n", (void*)&main);
+    write(g_guard_log, line, n);
+}
+static void guard_arm(uint32_t p, uint32_t size) {
+    guard_setup();
+    if (!g_guard_block || p != g_guard_block || size != g_guard_size || g_guard_armed.exchange(true)) return;
+    struct sigaction sa{};
+    sa.sa_sigaction = guard_segv;
+    sa.sa_flags = SA_SIGINFO | SA_NODEFER;
+    sigaction(SIGSEGV, &sa, &g_old_segv);
+    sa.sa_sigaction = guard_trap;
+    sigaction(SIGTRAP, &sa, &g_old_trap);
+    g_guard_page = (uint8_t*)(((uintptr_t)(PPC_MEM_BASE + g_guard_lo)) & ~(uintptr_t)4095);
+    mprotect(g_guard_page, 4096, PROT_READ);
+    LOG("[guard] block %08X+%X given out: writes to %08X+%X are logged (guard.log)", p, size, g_guard_lo, g_guard_len);
+}
+#else
+static void guard_arm(uint32_t, uint32_t) {}
+#endif

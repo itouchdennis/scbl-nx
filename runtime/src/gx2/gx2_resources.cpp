@@ -19,7 +19,17 @@ static T* gp(uint32 addr) { return (T*)mem::ptr(addr); }
 static float fa(Cpu* c, int i) { return (float)c->f[1 + i].ps0; }
 
 // ---------------------------------------------------------------- surfaces
-HLE(gx2, GX2CalcSurfaceSizeAndAlignment) { gx2calc::CalcSurfaceSizeAndAlignment(gp<GX2Surface>(arg(c, 0))); }
+HLE(gx2, GX2CalcSurfaceSizeAndAlignment) {
+    GX2Surface* s = gp<GX2Surface>(arg(c, 0));
+    gx2calc::CalcSurfaceSizeAndAlignment(s);
+    // (scbl-nx) SCBL_TRACE_SURFACES=1: every surface the game sizes
+    static const bool trace = getenv("SCBL_TRACE_SURFACES") != nullptr;
+    if (trace)
+        LOG("[gx2] surface dim %u %ux%ux%u levels %u format %X aa %u tile %u -> image %X mip %X align %X pitch %X lr %08X",
+            (uint32)s->dim.value(), (uint32)s->width, (uint32)s->height, (uint32)s->depth, (uint32)s->numLevels,
+            (uint32)s->format.value(), (uint32)s->aa, (uint32)s->tileMode.value(), (uint32)s->imageSize, (uint32)s->mipSize,
+            (uint32)s->alignment, (uint32)s->pitch, c->lr);
+}
 
 HLE(gx2, GX2SetSurfaceSwizzle) {
     GX2Surface* s = gp<GX2Surface>(arg(c, 0));

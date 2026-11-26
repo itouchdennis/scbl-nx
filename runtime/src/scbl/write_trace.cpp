@@ -100,7 +100,14 @@ extern "C" [[gnu::noinline]] void wwhd_ww_store(uint32_t ea, const void* bytes, 
         sync_shadow();
         return;
     }
-    fprintf(g_out, "store %08X n%u = %0*X thread %08X ra %p\n", ea, n, n * 2, v, threads::current_thread(), ra);
+    fprintf(g_out, "store %08X n%u = %0*X thread %08X ra %p", ea, n, n * 2, v, threads::current_thread(), ra);
+    if (getenv("SCBL_WW_BT")) {  // the host call chain: addr2line names the guest functions
+        void* frames[16];
+        int k = backtrace(frames, 16);
+        fprintf(g_out, " chain");
+        for (int j = 1; j < k; j++) fprintf(g_out, " %p", frames[j]);
+    }
+    fprintf(g_out, "\n");
     fflush(g_out);
     sync_shadow();
 }
