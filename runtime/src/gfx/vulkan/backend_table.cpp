@@ -8,7 +8,8 @@
 #include <stdexcept>
 
 namespace gx2 { void shutdown_vulkan_caches(); }
-namespace gfxvk { void sky_clouds_begin(const uint32_t* regs, uint32_t seq); }  // clouds.cpp
+namespace gfxvk {
+void poll_completed_submissions(); /* backend.cpp */ void sky_clouds_begin(const uint32_t* regs, uint32_t seq); }  // clouds.cpp
 
 #if defined(__APPLE__) && !defined(WWHD_SDL_HOST)
 // AppKit host (gfx/display.mm): windows exist, each view gets a CAMetalLayer for a Vulkan surface
@@ -64,8 +65,8 @@ const Backend& vulkan_backend() {
         b.service_present = gfxvk::service_present;
         b.with_autorelease_pool = gfxvk::with_autorelease_pool;
         b.set_tv_format = gfxvk::set_tv_format;
-        b.invalidate = gfxvk::stereo_invalidate;
-        b.guest_flush = gfxvk::flush_async;
+        b.invalidate = [](uint32_t f, uint32_t a, uint32_t n) { gfxvk::stereo_invalidate(f, a, n); gfxvk::poll_completed_submissions(); };
+        b.guest_flush = [] { gfxvk::flush_async(); gfxvk::poll_completed_submissions(); };
         b.wait_idle = gfxvk::wait_idle;
         b.write_back = [] { gfxvk::stereo_select_eye(0); gfxvk::write_back_linear_targets(); };
         b.ss_reset = [] {

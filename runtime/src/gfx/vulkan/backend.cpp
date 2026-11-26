@@ -1391,6 +1391,15 @@ static void activate_submission(size_t index) {
   R.garbageCacheRegions=std::move(slot.garbageCacheRegions);
   R.recording=false;R.rendering=false;R.passTracked=false;
 }
+// (scbl-nx) submissions the GPU has finished, retired now rather than at their slot's reuse: their completions give
+// occlusion query results to a game that waits for them (gx2/occlusion.h; Blacklist's GetData spins on them)
+void poll_completed_submissions() {
+  for (auto& slot : R.submissions) {
+    if (!slot.pending || slot.retainedUnsubmitted || slot.recordWorkerSerial) continue;
+    if (vkGetFenceStatus(R.device, slot.fence) != VK_SUCCESS) continue;
+    retire_submission(slot);
+  }
+}
 // depth peeks (depth_peek.h): the submission that carries the latest peek copy; retired on demand
 static uint64_t peekSubmission = 0, lastSubmissionSerial = 0;
 static void drain_submissions() {
