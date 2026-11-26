@@ -79,3 +79,9 @@ process per shader.
     give the same DKSH bytes as one, 2.5x as fast; ThreadSanitizer: 0 reports on 1,000 sources with 3 threads,
     against 46 reports and an abort without this patch (the shared `gl_context`'s initialisation and the log
     callback).
+
+11. **Window-position transform** (`source/glsl_frontend.cpp`, scbl-nx, taken from scda-nx): Mesa multiplies every
+    `dFdy()` operand and a flipped `gl_FragCoord.y` by `STATE_FB_WPOS_Y_TRANSFORM`, which uam left 0 in the DKSH's
+    constant buffer, so those came out 0 (NaN after a division): black or flickering post effects. It is now
+    (1, 0, -1, 0): deko3d draws with the origin upper left, as GL into an FBO, nothing flipped. The DKSH cache
+    identity (`gfx/deko/shader_files.h` kDkshCompilerName) names it, so caches made without it are rebuilt.

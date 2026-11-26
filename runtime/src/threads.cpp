@@ -473,7 +473,14 @@ void dump_state() {
     std::unique_lock<std::mutex> lk(g_threads_mutex, std::defer_lock);
     for (int i = 0; i < 50 && !lk.try_lock(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(2));
     LOG("[watchdog] guest threads%s:", lk.owns_lock() ? "" : " (thread list locked: read anyway)");
-    auto guest_ok = [](uint32_t a) { return a >= 0x01000000u && a < 0xF0000000u && !(a & 3); };
+    // (scbl-nx) only memory every host backs: the Switch backs the guest ranges in core_switch.cpp, nothing else
+    // (a stray r1 there crashed the watchdog's own report)
+    auto guest_ok = [](uint32_t a) {
+        if (a & 3) return false;
+        return (a >= mem::kMem2Start && a + 8 <= mem::kMem2End) || (a >= mem::kRuntimeStart && a + 8 <= mem::kRuntimeEnd) ||
+               (a >= mem::kMem1 && a + 8 <= mem::kMem1 + mem::kMem1Size) ||
+               (a >= mem::kFgBucket && a + 8 <= mem::kFgBucket + mem::kFgBucketSize);
+    };
     for (auto& [g, t] : g_threads) {
         if (t->exited) continue;
         std::string name = mem::read_cstr(ld32(t->guest + osthread::kName));
