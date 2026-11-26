@@ -622,7 +622,12 @@ uint32_t sampled_view_id(Surface* s, const uint32_t* texWords) {
     const bool oneD = own == DkImageType_1D || own == DkImageType_1DArray, threeD = own == DkImageType_3D;
     DkImageType type = own;
     switch (w0.get_DIM()) {
-    case Latte::E_DIM::DIM_1D: type = oneD ? DkImageType_1D : type; break;
+    // (scbl-nx) also a render target one texel high (a 2D image) sampled as 1D: the shader's sampler1D reads 0
+    // through a 2D view (Blacklist's luminance 2x1 -> 1x1 step and its 1x1 exposure in the vertex shader: the
+    // picture blown out every other frame)
+    case Latte::E_DIM::DIM_1D:
+        type = oneD || (own == DkImageType_2D && s->height == 1) ? DkImageType_1D : type;
+        break;
     case Latte::E_DIM::DIM_1D_ARRAY: type = DkImageType_1DArray; break;
     case Latte::E_DIM::DIM_2D: case Latte::E_DIM::DIM_2D_MSAA:
         if (!threeD && !oneD) type = DkImageType_2D;
