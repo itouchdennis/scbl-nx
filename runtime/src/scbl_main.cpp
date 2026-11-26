@@ -50,6 +50,28 @@ void init_data_imports() {
 }  // namespace
 
 #ifdef __SWITCH__
+// env.txt: KEY=VALUE lines into the environment (the renderer's and the runtime's switches, for diagnosis), before
+// any static initialiser reads them (priority 101: libnx has mounted the SD card; the lines are logged in main)
+// (a function static: a global would be constructed after this constructor and lose the lines)
+static std::string& env_lines() {
+    static std::string s;
+    return s;
+}
+__attribute__((constructor(101))) static void read_env_txt() {
+    FILE* f = fopen("sdmc:/switch/scbl/env.txt", "r");
+    if (!f) return;
+    char line[512];
+    while (fgets(line, sizeof line, f)) {
+        char* e = strchr(line, '=');
+        if (!e || line[0] == '#') continue;
+        *e = 0;
+        char* v = e + 1;
+        v[strcspn(v, "\r\n")] = 0;
+        setenv(line, v, 1);
+        env_lines() += std::string("[env] ") + line + "=" + v + "\n";
+    }
+    fclose(f);
+}
 // everything lives in sdmc:/switch/scbl: game/ (your extracted game), save/, logs/
 static void switch_start() {
     mkdir("sdmc:/switch/scbl", 0777);
@@ -64,20 +86,7 @@ static void switch_start() {
     // (fully buffered: core_switch.cpp's writer thread flushes it four times a second, the crash handler at once)
     if (freopen(name, "w", stderr)) setvbuf(stderr, nullptr, _IOFBF, 64 * 1024);
     scbl_install_crash_handler();
-    // env.txt: KEY=VALUE lines into the environment (the renderer's and the runtime's switches, for diagnosis)
-    if (FILE* f = fopen("env.txt", "r")) {
-        char line[512];
-        while (fgets(line, sizeof line, f)) {
-            char* e = strchr(line, '=');
-            if (!e || line[0] == '#') continue;
-            *e = 0;
-            char* v = e + 1;
-            v[strcspn(v, "\r\n")] = 0;
-            setenv(line, v, 1);
-            fprintf(stderr, "[env] %s=%s\n", line, v);
-        }
-        fclose(f);
-    }
+    if (!env_lines().empty()) fputs(env_lines().c_str(), stderr);
     render::register_deko3d();
 }
 #endif
