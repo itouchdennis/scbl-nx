@@ -5,6 +5,7 @@
 #include <unordered_map>
 
 #include "../runtime.h"
+void scbl_note_host_write(const char* what, uint32_t dst, uint32_t n, uint32_t lr);  // scbl/heap_check.cpp
 #include "../write_watch.h"
 
 namespace {
@@ -255,7 +256,6 @@ void wwhd_ww_block(const char* name, uint32_t lr, uint32_t dst, uint32_t n, cons
 #ifdef WWHD_WRITE_WATCH
 HLE(coreinit, OSBlockMove) { wwhd_ww_block("OSBlockMove", c->lr, arg(c, 0), arg(c, 2), [&] { memmove(mem::ptr(arg(c, 0)), mem::ptr(arg(c, 1)), arg(c, 2)); }); ret(c, arg(c, 0)); }
 #else
-void scbl_note_host_write(const char* what, uint32_t dst, uint32_t n, uint32_t lr);  // scbl/heap_check.cpp
 HLE(coreinit, OSBlockMove) { scbl_note_host_write("OSBlockMove", arg(c, 0), arg(c, 2), c->lr); memmove(mem::ptr(arg(c, 0)), mem::ptr(arg(c, 1)), arg(c, 2)); ret(c, arg(c, 0)); }
 #endif
 #ifdef WWHD_WRITE_WATCH
@@ -361,8 +361,8 @@ HLE(coreinit, LCDealloc) {
     l.blocks.erase(arg(c, 0) - l.base);
 }
 HLE(coreinit, LCEnableDMA) { ret(c, 1); }
-HLE(coreinit, LCLoadDMABlocks) { memmove(mem::ptr(arg(c, 0)), mem::ptr(arg(c, 1)), lc_blocks(arg(c, 2)) * 32); }
-HLE(coreinit, LCStoreDMABlocks) { memmove(mem::ptr(arg(c, 0)), mem::ptr(arg(c, 1)), lc_blocks(arg(c, 2)) * 32); }
+HLE(coreinit, LCLoadDMABlocks) { scbl_note_host_write("LCLoadDMABlocks", arg(c, 0), lc_blocks(arg(c, 2)) * 32, c->lr); memmove(mem::ptr(arg(c, 0)), mem::ptr(arg(c, 1)), lc_blocks(arg(c, 2)) * 32); }
+HLE(coreinit, LCStoreDMABlocks) { scbl_note_host_write("LCStoreDMABlocks", arg(c, 0), lc_blocks(arg(c, 2)) * 32, c->lr); memmove(mem::ptr(arg(c, 0)), mem::ptr(arg(c, 1)), lc_blocks(arg(c, 2)) * 32); }
 HLE(coreinit, LCWaitDMAQueue) {}
 
 // ---------------------------------------------------------------- save states: heap bookkeeping

@@ -30,27 +30,40 @@ bool setup() {
     const char* e = getenv("SCBL_WW");
     if (!e || sscanf(e, "%x:%x", &g_lo, &g_n) != 2 || !g_n) return false;
     for (uint32_t a = g_lo & ~0xFFu; a < g_lo + g_n; a += 0x100) wwhd_ww_bm[a >> 11] |= uint8_t(1 << ((a >> 8) & 7));
-    g_shadow.assign(g_n, 0);
+    if (!getenv("SCBL_WW_VALUE")) g_shadow.assign(g_n, 0);
     g_out = fopen(getenv("SCBL_WW_LOG") ? getenv("SCBL_WW_LOG") : "write_trace.log", "w");
     on = true;
     return true;
 }
 bool in(uint32_t ea, unsigned n) { return ea < g_lo + g_n && ea + n > g_lo; }
-void sync_shadow() { memcpy(g_shadow.data(), mem::ptr(g_lo), g_n); }
+void sync_shadow() { if (!g_shadow.empty()) memcpy(g_shadow.data(), mem::ptr(g_lo), g_n); }
 }  // namespace
 
-// SCBL_WW_VALUE=XXXXXXXX: watch every store of that 32 bit value in the window (any size of window), no lock
-static uint32_t value_watch() {
-    static const uint32_t v = getenv("SCBL_WW_VALUE") ? (uint32_t)strtoul(getenv("SCBL_WW_VALUE"), nullptr, 16) : 0;
+// SCBL_WW_VALUE=XXXXXXXX[,XXXXXXXX...]: watch every store of these 32 bit values in the window, no shadow
+static std::vector<uint32_t>& value_list() {
+    static std::vector<uint32_t> v = [] {
+        std::vector<uint32_t> out;
+        if (const char* e = getenv("SCBL_WW_VALUE"))
+            for (char* p = (char*)e; *p;) {
+                out.push_back((uint32_t)strtoul(p, &p, 16));
+                if (*p == ',') p++;
+                else break;
+            }
+        return out;
+    }();
     return v;
 }
+static uint32_t value_watch() { return value_list().empty() ? 0 : 1; }
 extern "C" [[gnu::noinline]] void wwhd_ww_store(uint32_t ea, const void* bytes, unsigned n) {
     void* ra = __builtin_return_address(0);
     if (uint32_t want = value_watch()) {
         memcpy(mem::ptr(ea), bytes, n);
         for (unsigned i = 0; i + 4 <= n; i += 4) {
             uint32_t w = (uint32_t)mem::ptr(ea)[i] << 24 | mem::ptr(ea)[i + 1] << 16 | mem::ptr(ea)[i + 2] << 8 | mem::ptr(ea)[i + 3];
-            if (w != want) continue;
+            (void)want;
+            bool hit = false;
+            for (uint32_t x : value_list()) hit |= w == x;
+            if (!hit) continue;
             std::lock_guard<std::mutex> lk(g_m);
             setup();
             void* frames[24];
@@ -108,7 +121,7 @@ void wwhd_ww_block(const char* name, uint32_t lr, uint32_t dst, uint32_t n, cons
 }
 void wwhd_ww_after_import(const char* name, uint32_t lr, uint32_t, uint32_t a0, uint32_t a1) {
     std::lock_guard<std::mutex> lk(g_m);
-    if (!setup()) return;
+    if (!setup() || g_shadow.empty()) return;
     if (memcmp(g_shadow.data(), mem::ptr(g_lo), g_n)) {
         for (uint32_t i = 0; i < g_n; i++)
             if (g_shadow[i] != mem::ptr(g_lo)[i]) {

@@ -105,7 +105,14 @@ void scbl_note_host_write(const char* what, uint32_t dst, uint32_t n, uint32_t l
     g_host[i] = {what, dst, n, lr, threads::current_thread()};
 }
 
+// SCBL_NO_PAGE_RELEASE=1: a test, every Gear dlmalloc keeps its free pages (SetPageReleaseEnabled(false): +0x28 = -1)
+static void no_page_release(uint32_t self) {
+    static const bool v = getenv("SCBL_NO_PAGE_RELEASE") && *getenv("SCBL_NO_PAGE_RELEASE") == '1';
+    if (v) st32(self + 0x28, 0xFFFFFFFFu);
+}
+
 extern "C" void hook_0206D46C(Cpu* c) {
+    no_page_release(c->r[3]);
     if (!on()) { f_0206D46C_orig(c); return; }
     uint32_t self = c->r[3], size = c->r[4], lr = c->lr;
     f_0206D46C_orig(c);
@@ -114,6 +121,7 @@ extern "C" void hook_0206D46C(Cpu* c) {
 }
 
 extern "C" void hook_0206DCB4(Cpu* c) {
+    no_page_release(c->r[3]);
     if (!on()) { f_0206DCB4_orig(c); return; }
     uint32_t self = c->r[3], ptr = c->r[4], lr = c->lr;
     note('F', self, ptr, 0, lr);

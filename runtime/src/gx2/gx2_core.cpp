@@ -30,6 +30,7 @@
 #include "gx2.h"
 #include "gx2_cmd.h"
 #include "submitted_uniforms.h"
+void scbl_note_host_write(const char* what, uint32_t dst, uint32_t n, uint32_t lr);  // scbl/heap_check.cpp
 #include "../cloud_proto.h"
 #include "gx2_regs.h"
 #include "gx2_texture_regs.h"
@@ -871,6 +872,7 @@ void emit(Op op, const uint32* payload, uint32 n) {
             const uint32 lastOp = *hdr & 0xFF, lastN = *hdr >> 8, count = n - 1;
             if (lastOp == OP_SET_REGS && lastN >= 1 && hdr[1] + (lastN - 1) == payload[0] &&
                 rec->pos + 4 * count <= rec->end && lastN + count < (1u << 24)) {
+                ::scbl_note_host_write("GX2 display list", rec->pos, count * 4, 0);
                 memcpy(mem::ptr(rec->pos), payload + 1, count * 4);  // the next registers: one longer write
                 rec->pos += 4 * count;
                 *hdr = OP_SET_REGS | ((lastN + count) << 8);
@@ -1043,6 +1045,7 @@ static uint32 unpack_struct(const uint32* words, uint32 count, int slot) {
     static uint32 scratch = 0;
     if (!scratch) scratch = mem::host_alloc(2 * 0x100, 0x40);
     uint32 addr = scratch + slot * 0x100;
+    ::scbl_note_host_write("GX2 display list", addr, count * 4, 0);
     memcpy(mem::ptr(addr), words, count * 4);
     return addr;
 }
