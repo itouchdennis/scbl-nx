@@ -7,7 +7,7 @@
 
 namespace gfx::render_mips {
 template<class Desc, class Surfaces>
-auto game_level(const Desc& d, uint32_t level, Surfaces& surfaces) -> typename Surfaces::mapped_type::element_type* {
+auto game_level(const Desc& d, uint32_t level, Surfaces& surfaces, bool depth = false) -> typename Surfaces::mapped_type::element_type* {
     uint32_t address = d.mipAddr;
     if (!address || !level) return nullptr;
     if (level > 1) {
@@ -22,7 +22,7 @@ auto game_level(const Desc& d, uint32_t level, Surfaces& surfaces) -> typename S
     auto range = surfaces.equal_range(address);
     for (auto it = range.first; it != range.second; ++it) {
         auto* s = it->second.get();
-        if (!s->gpuWritten || s->isDepth || s->mips != 1 || s->slices != 1 || s->dim != d.dim ||
+        if (!s->gpuWritten || s->isDepth != depth || s->mips != 1 || s->slices != 1 || s->dim != d.dim ||
             s->width != std::max(d.width >> level, 1u) || s->height != std::max(d.height >> level, 1u) ||
             s->format != d.format) continue;
         if (!best || s->writeSeq > best->writeSeq) best = s;

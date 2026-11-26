@@ -1581,7 +1581,12 @@ void set_blur(bool on) {
 
 Surface* mip_chain(Surface* s, const uint32_t* texWords, const uint32_t* samplerWords, Surface* const* targets,
                    size_t numTargets) {
-    if (g_noChains || !s || !s->img.valid || !s->gpuWritten || s->mips != 1 || s->slices != 1 || s->fmt.depth ||
+    // (scbl-nx) depth too, when it is plain 32-bit float depth: Blacklist's visibility pass renders a depth pyramid
+    // level by level (512x256 down to 1x1, each its own depth target at the descriptor's mip addresses) and tests
+    // objects against all of its levels; with level 0 only, large objects partly behind a near occluder counted as
+    // hidden (the ground in front of Sam, a tunnel: nothing drawn but the sky)
+    const bool depthChain = s && s->fmt.depth && s->fmt.image == DkImageFormat_ZF32 && !s->fmt.stencil;
+    if (g_noChains || !s || !s->img.valid || !s->gpuWritten || s->mips != 1 || s->slices != 1 || (s->fmt.depth && !depthChain) ||
         s->fmt.compressed || s->fmt.kind != FormatInfo::FLOAT || s->img.type != DkImageType_2D || !format_can_2d(s->fmt.image))
         return s;
     const SurfaceDesc d = texture_desc(texWords, false);
@@ -1591,11 +1596,11 @@ Surface* mip_chain(Surface* s, const uint32_t* texWords, const uint32_t* sampler
     if (mips <= 1) return s;
     // which option the chain belongs to: the bloom's is the only one with more than two levels (320x180, four);
     // the half-size picture (640x360 RGB10A2, two levels) gives the distance blur (far places out of focus)
-    if (mips > 2 ? !bloom_enabled() : s->format == 0x019 && !blur_enabled()) return s;
+    if (!depthChain && (mips > 2 ? !bloom_enabled() : s->format == 0x019 && !blur_enabled())) return s;
     // the game's own levels
     Surface* levels[16] = {};
     for (uint32_t l = 1; l < mips; l++) {
-        levels[l] = gfx::render_mips::game_level(d, l, S.byAddr);
+        levels[l] = gfx::render_mips::game_level(d, l, S.byAddr, depthChain);  // (scbl-nx: depth levels too)
         if (levels[l] && (!levels[l]->img.valid || !same_2d_class(levels[l], s))) levels[l] = nullptr;
     }
     // per level, what it was last copied from (the surface and its writeSeq; a halved level: none)
@@ -1618,6 +1623,7 @@ Surface* mip_chain(Surface* s, const uint32_t* texWords, const uint32_t* sampler
         c->dim = s->dim;
         c->format = s->format;
         c->fmt = s->fmt;
+        c->isDepth = s->isDepth;  // (a depth pyramid's chain is a depth image, blitted level by level)
         c->mips = mips;  // (the image at the guest size: create_surface_image keeps a mip chain at scale 1)
         c->gpuWritten = true;
         create_surface_image_or_reset(c);
