@@ -615,6 +615,7 @@ std::string clock_report() {
 // ---- captures (both sticks clicked): the next frame's passes, draws and present pass in the log, and its
 // pictures, render targets and textures as PNG files (dk_capture.h, capture.cpp)
 std::atomic<bool> g_captureRequested{false};
+bool g_captureSecond = false;  // (scbl-nx) capture the frame after the captured one too
 std::atomic<bool> g_picturesRequested{false};  // the debug server's screenshot: the next frame's pictures only
 uint64_t g_captureFrame = ~0ull;
 bool capturing() { return R.frame + 1 == g_captureFrame; }
@@ -1502,6 +1503,11 @@ void swap() {
     g_times.presentNs += now_ns() - start;
     g_hitchBase = R.perf;
     R.completed = std::atomic_ref<uint64_t>(R.frame).fetch_add(1) + 1;
+    // (scbl-nx) the frame after a captured one too (L+R+ZL+ZR: a picture that alternates between frames)
+    if (g_captureSecond && g_captureFrame && R.frame == g_captureFrame) {
+        g_captureSecond = false;
+        g_captureRequested = true;
+    }
     if (g_captureRequested.exchange(false)) {
         g_captureFrame = R.frame + 1;
         const Renderer::Counts& c = R.counts;
@@ -1526,8 +1532,10 @@ void swap() {
             if (combo) comboLast = now;
             else unlink("trace.now");
             traceUntil = R.frame + 2;
-            LOG("[dk] %s: frames %llu and %llu traced", combo ? "L+R+ZL+ZR" : "trace.now", (unsigned long long)R.frame + 1,
-                (unsigned long long)R.frame + 2);
+            g_captureRequested = true;  // and both captured: every render target and sampled texture as PNG files
+            g_captureSecond = true;
+            LOG("[dk] %s: frames %llu and %llu traced and captured", combo ? "L+R+ZL+ZR" : "trace.now",
+                (unsigned long long)R.frame + 1, (unsigned long long)R.frame + 2);
         }
     }
     g_traceFrame = (!traced.empty() && std::find(traced.begin(), traced.end(), R.frame + 1) != traced.end()) ||
