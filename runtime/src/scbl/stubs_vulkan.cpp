@@ -31,7 +31,6 @@
 #include "true60.h"
 namespace aspect { bool content_clip() { return {}; } }
 namespace aspect { void set_window_aspect(float a) {  } }
-namespace audio { void finish_dump() {  } }
 namespace cloud_proto { int mode() { return {}; } }
 namespace cloud_proto { const Snapshot* snapshot(uint32_t) { return nullptr; } }
 namespace cloud_proto { int tier() { return {}; } }
@@ -123,3 +122,5 @@ namespace build {
 const char* version() { return "0.0.1"; }
 const char* commit() { return "dev"; }
 }
+#include "mods/fast_forward.h"
+namespace mods { bool fast_forward_mute() { return false; } }

@@ -64,7 +64,7 @@ else()
        ${R}/platform/input_sdl.cpp ${R}/platform/mouse_sdl.cpp ${R}/platform/display_rate.cpp
        ${R}/input_map.cpp ${R}/dynres.cpp ${R}/screenshot.cpp ${R}/render_objects.cpp ${R}/tv_pointer.cpp
        ${R}/report_header.cpp ${R}/motion/dsu.cpp ${R}/motion/fusion.cpp ${R}/motion/motion.cpp ${R}/rumble.cpp
-       ${R}/cloud_scene.cpp ${R}/background_shaders.cpp)
+       ${R}/cloud_scene.cpp ${R}/background_shaders.cpp ${R}/audio_out.cpp)
 endif()
 set_source_files_properties(${GX2_SOURCES} PROPERTIES COMPILE_OPTIONS "-include;${CEMU_DIR}/cemu_shim.h")
 add_executable(scbl ${RUNTIME_SOURCES} ${GX2_SOURCES})

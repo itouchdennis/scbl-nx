@@ -109,6 +109,7 @@ void prompt_text(const std::u16string&, int, std::function<void(bool, std::u16st
 }
 #endif
 
+#ifndef WWHD_SDL_HOST  // (the SDL build has audio_out.cpp)
 // audio output: silent until the platform layer has a device (SDL, libnx audren)
 namespace audio {
 void init() {}
@@ -121,6 +122,7 @@ void stats(uint64_t& underrun, uint64_t& dropped) { underrun = dropped = 0; }
 bool gamepad_sounds() { return false; }
 float gamepad_sounds_volume() { return 0.0f; }
 }  // namespace audio
+#endif
 
 
 // ---- for gx2: Wind Waker's frame pacing (interpolation off: one vsync granule is a quarter of a vsync)
