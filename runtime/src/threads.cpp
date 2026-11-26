@@ -2632,6 +2632,111 @@ HLE(coreinit, OSCompareAndSwapAtomicEx64) {
     ret(c, old == expect);
 }
 
-// coroutines: no caller in Blacklist's code calls them directly; a call through a pointer says so
-HLE(coreinit, OSInitCoroutine) { LOG("[thread] OSInitCoroutine(%08X) not supported, lr=%08X", arg(c, 0), c->lr); }
-HLE(coreinit, OSSwitchCoroutine) { fatal("OSSwitchCoroutine(%08X, %08X) not supported, lr=%08X", arg(c, 0), arg(c, 1), c->lr); }
+// ---- coroutines (OSInitCoroutine / OSSwitchCoroutine): Unreal Engine 3's fibers (hCreateFiber)
+// The guest side as Cemu has it: OSSwitchCoroutine(cur, next) saves the non-volatile registers, LR, CR and GQR1 into
+// cur's OSCoroutine (0x180 bytes) and loads next's; next runs on from its LR with r3 = next, r4 = 1. A coroutine
+// OSInitCoroutine set up starts at its entry on its own guest stack. Recompiled code also keeps frames on the host
+// stack, so each coroutine has a host stack of its own too, switched with swapcontext.
+#ifndef _WIN32
+#include <sys/mman.h>
+#include <ucontext.h>
+namespace {
+struct Fiber {
+    ucontext_t ctx{};
+    void* stack = nullptr;
+    bool started = false;  // its host context holds a stack that runs (false: OSInitCoroutine set it up)
+    Cpu* cpu = nullptr;     // the guest thread it runs on
+};
+std::mutex g_fibers_m;
+std::unordered_map<uint32_t, Fiber*> g_fibers;
+constexpr size_t kFiberStack = 8u << 20;
+Fiber* fiber(uint32_t co) {
+    std::lock_guard<std::mutex> lk(g_fibers_m);
+    Fiber*& f = g_fibers[co];
+    if (!f) f = new Fiber();
+    return f;
+}
+void save_coroutine(Cpu* c, uint32_t co) {
+    st32(co + 0x00, c->lr);
+    st32(co + 0x04, ppc_mfcr(c));
+    st32(co + 0x08, c->gqr[1]);
+    st32(co + 0x0C, c->r[1]);
+    st32(co + 0x10, c->r[2]);
+    st32(co + 0x14, c->r[13]);
+    for (int i = 14; i < 32; i++) st32(co + 0x18 + 4 * (i - 14), c->r[i]);
+    for (int i = 14; i < 32; i++) {
+        uint64_t a, b;
+        memcpy(&a, &c->f[i].ps0, 8);
+        memcpy(&b, &c->f[i].ps1, 8);
+        st64(co + 0x60 + 8 * (i - 14), a);
+        st64(co + 0xF0 + 8 * (i - 14), b);
+    }
+}
+void load_coroutine(Cpu* c, uint32_t co) {
+    c->lr = ld32(co + 0x00);
+    ppc_mtcrf(c, 0xFF, ld32(co + 0x04));
+    c->gqr[1] = ld32(co + 0x08);
+    c->r[1] = ld32(co + 0x0C);
+    c->r[2] = ld32(co + 0x10);
+    c->r[13] = ld32(co + 0x14);
+    for (int i = 14; i < 32; i++) c->r[i] = ld32(co + 0x18 + 4 * (i - 14));
+    for (int i = 14; i < 32; i++) {
+        uint64_t a = ld64(co + 0x60 + 8 * (i - 14)), b = ld64(co + 0xF0 + 8 * (i - 14));
+        memcpy(&c->f[i].ps0, &a, 8);
+        memcpy(&c->f[i].ps1, &b, 8);
+    }
+}
+thread_local uint32_t t_fiber_start = 0;  // the coroutine a fresh host context starts
+void fiber_main() {
+    uint32_t co = t_fiber_start;
+    Cpu* c = threads::current();
+    uint32_t entry = ld32(co + 0x00);
+    guest_call(c, entry, {co, 1});
+    fatal("coroutine %08X returned from its entry %08X", co, entry);
+}
+}  // namespace
+
+HLE(coreinit, OSInitCoroutine) {
+    uint32_t co = arg(c, 0);
+    st32(co + 0x00, arg(c, 1));  // the entry
+    st32(co + 0x0C, arg(c, 2));  // the stack
+    Fiber* f = fiber(co);
+    f->started = false;
+    ret(c, 0);
+}
+HLE(coreinit, OSSwitchCoroutine) {
+    uint32_t cur = arg(c, 0), next = arg(c, 1);
+    Fiber* fc = fiber(cur);
+    Fiber* fn = fiber(next);
+    fc->started = true;
+    fc->cpu = c;
+    save_coroutine(c, cur);
+    if (!fn->started) {
+        if (!fn->stack) {
+            fn->stack = mmap(nullptr, kFiberStack, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+            if (fn->stack == MAP_FAILED) fatal("no host stack for coroutine %08X", next);
+        }
+        getcontext(&fn->ctx);
+        fn->ctx.uc_stack.ss_sp = fn->stack;
+        fn->ctx.uc_stack.ss_size = kFiberStack;
+        fn->ctx.uc_link = nullptr;
+        makecontext(&fn->ctx, fiber_main, 0);
+        fn->started = true;
+        fn->cpu = c;
+        t_fiber_start = next;
+        c->r[1] = ld32(next + 0x0C);
+        c->r[2] = g_sda2_base;
+        c->r[13] = g_sda_base;
+    } else {
+        if (fn->cpu && fn->cpu != c) fatal("coroutine %08X resumed on another guest thread", next);
+        load_coroutine(c, next);
+        c->r[3] = next;
+        c->r[4] = 1;
+    }
+    swapcontext(&fc->ctx, &fn->ctx);
+    // back here when another coroutine switched to cur: it loaded cur's registers (r3 = cur, r4 = 1)
+}
+#else
+HLE(coreinit, OSInitCoroutine) { fatal("OSInitCoroutine: no coroutines on this host yet"); }
+HLE(coreinit, OSSwitchCoroutine) { fatal("OSSwitchCoroutine: no coroutines on this host yet"); }
+#endif

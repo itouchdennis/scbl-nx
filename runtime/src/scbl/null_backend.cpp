@@ -5,6 +5,7 @@
 
 #include "gfx/renderer.h"
 #include "gfx/renderer_ext.h"
+#include "runtime.h"
 
 namespace {
 std::atomic<uint64_t> g_frames{0};
@@ -14,7 +15,10 @@ void clear_color(const uint32_t*, uint32_t, const float*) {}
 void clear_ds(const uint32_t*, uint32_t, float, uint32_t, uint32_t) {}
 void copy_surface(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) {}
 void copy_to_scan(uint32_t, uint32_t) {}
-void swap() { g_frames++; }
+void swap() {
+    uint64_t n = ++g_frames;
+    if (n == 1 || n % 300 == 0) LOG("[null] frame %llu", (unsigned long long)n);  // the game swaps: it runs
+}
 void peek_z(const uint32_t*, uint32_t) {}
 void set_aspect(float) {}
 bool aspect_factors(uint32_t, uint32_t, float& kx, float& ky) { kx = ky = 1.0f; return false; }
