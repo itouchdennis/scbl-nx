@@ -1511,8 +1511,16 @@ void swap() {
             (unsigned long long)c.copies, (unsigned long long)c.scans);
     }
     static const std::vector<uint64_t> traced = frame_list("WWHD_DK_TRACE_FRAMES");
+    // (scbl-nx) a file trace.now in the app's folder (put there over FTP while the game runs): the next two frames
+    // are traced into the log, every draw with its targets and textures (checked every 30 frames; the file goes)
+    static uint64_t traceUntil = 0;
+    if (R.frame % 30 == 0 && access("trace.now", F_OK) == 0) {
+        unlink("trace.now");
+        traceUntil = R.frame + 2;
+        LOG("[dk] trace.now: frames %llu and %llu traced", (unsigned long long)R.frame + 1, (unsigned long long)R.frame + 2);
+    }
     g_traceFrame = (!traced.empty() && std::find(traced.begin(), traced.end(), R.frame + 1) != traced.end()) ||
-                   R.frame + 1 == g_captureFrame;
+                   R.frame + 1 == g_captureFrame || R.frame + 1 <= traceUntil;
     g_captureDraws = R.frame + 1 == g_captureFrame;
     // the next frame's PNG files: a capture writes everything; WWHD_DUMP_FRAMES=n,... the pictures (as gfx/gl:
     // frame_<n>.png, frame_<n>_window.png), WWHD_DUMP_TARGETS=n,... the render targets, WWHD_DUMP_TEXTURES=n,...

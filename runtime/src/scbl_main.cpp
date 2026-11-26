@@ -64,6 +64,20 @@ static void switch_start() {
     // (fully buffered: core_switch.cpp's writer thread flushes it four times a second, the crash handler at once)
     if (freopen(name, "w", stderr)) setvbuf(stderr, nullptr, _IOFBF, 64 * 1024);
     scbl_install_crash_handler();
+    // env.txt: KEY=VALUE lines into the environment (the renderer's and the runtime's switches, for diagnosis)
+    if (FILE* f = fopen("env.txt", "r")) {
+        char line[512];
+        while (fgets(line, sizeof line, f)) {
+            char* e = strchr(line, '=');
+            if (!e || line[0] == '#') continue;
+            *e = 0;
+            char* v = e + 1;
+            v[strcspn(v, "\r\n")] = 0;
+            setenv(line, v, 1);
+            fprintf(stderr, "[env] %s=%s\n", line, v);
+        }
+        fclose(f);
+    }
     render::register_deko3d();
 }
 #endif
