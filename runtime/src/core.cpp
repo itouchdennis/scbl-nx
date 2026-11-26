@@ -484,3 +484,9 @@ extern "C" void hle_unimplemented(Cpu* c, const char* lib, const char* name) {
     }
     c->r[3] = 0;
 }
+
+// (scbl-nx) the lwarx/stwcx. reservation generations (ppc.h)
+extern "C" {
+uint32_t g_ppc_res_gen[PPC_RES_BUCKETS];
+uint8_t g_ppc_res_lock[PPC_RES_BUCKETS];
+}

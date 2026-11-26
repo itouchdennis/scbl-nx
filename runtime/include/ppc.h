@@ -57,6 +57,7 @@ typedef struct Cpu {
     uint32_t fpscr;
     uint32_t gqr[8];
     uint32_t res_addr, res_val; /* lwarx/stwcx. reservation */
+    uint32_t res_gen;           /* (scbl-nx) the reservation granule's generation at the lwarx (ppc_stwcx) */
     uint32_t pc;               /* target for indirect dispatch */
     uint32_t core;             /* host-side: which emulated core this thread runs on */
     uint32_t mod_skip;         /* guest mods: the next entry of this function runs its original code
@@ -426,8 +427,24 @@ static inline void ppc_mtxer(Cpu* c, uint32_t v) {
     c->xer_so = (v >> 31) & 1; c->xer_ov = (v >> 30) & 1; c->xer_ca = (v >> 29) & 1; c->xer_bc = v & 0x7F;
 }
 
-/* lwarx / stwcx. */
+/* lwarx / stwcx.
+ * (scbl-nx) A compare-and-swap alone lets a stwcx. succeed after other stores changed the word and put the same
+ * value back (ABA): a lock-free stack then pops a node twice (Blacklist's Gear lock-free queues corrupted the heap).
+ * Each 32 byte granule (hashed) has a generation that every successful stwcx. advances, under the granule's lock;
+ * a stwcx. succeeds only if the word and the generation are what its lwarx saw, as the hardware's reservation. */
+#define PPC_RES_BUCKETS 4096u
+#ifdef __cplusplus
+extern "C" {
+#endif
+extern uint32_t g_ppc_res_gen[PPC_RES_BUCKETS];
+extern uint8_t g_ppc_res_lock[PPC_RES_BUCKETS];
+#ifdef __cplusplus
+}
+#endif
+static inline uint32_t ppc_res_bucket(uint32_t ea) { return ((ea >> 5) * 0x9E3779B1u) >> 20; }
 static inline uint32_t ppc_lwarx(Cpu* c, uint32_t ea) {
+    uint32_t b = ppc_res_bucket(ea);
+    c->res_gen = __atomic_load_n(&g_ppc_res_gen[b], __ATOMIC_SEQ_CST);
     uint32_t raw = __atomic_load_n((uint32_t*)ppc_ptr(ea), __ATOMIC_SEQ_CST);
     c->res_addr = ea; c->res_val = raw;
     return __builtin_bswap32(raw);
@@ -435,9 +452,15 @@ static inline uint32_t ppc_lwarx(Cpu* c, uint32_t ea) {
 static inline void ppc_stwcx(Cpu* c, uint32_t ea, uint32_t v) {
     int ok = 0;
     if (c->res_addr == ea) {
-        uint32_t expected = c->res_val;
-        ok = __atomic_compare_exchange_n((uint32_t*)ppc_ptr(ea), &expected, __builtin_bswap32(v), 0,
-                                         __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+        uint32_t b = ppc_res_bucket(ea);
+        while (__atomic_test_and_set(&g_ppc_res_lock[b], __ATOMIC_ACQUIRE)) {}
+        if (__atomic_load_n(&g_ppc_res_gen[b], __ATOMIC_RELAXED) == c->res_gen) {
+            uint32_t expected = c->res_val;
+            ok = __atomic_compare_exchange_n((uint32_t*)ppc_ptr(ea), &expected, __builtin_bswap32(v), 0,
+                                             __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+            if (ok) __atomic_store_n(&g_ppc_res_gen[b], c->res_gen + 1, __ATOMIC_RELEASE);
+        }
+        __atomic_clear(&g_ppc_res_lock[b], __ATOMIC_RELEASE);
 #ifdef WWHD_WRITE_WATCH
         if (ok && WWHD_WW_HIT(ea, 4)) wwhd_ww_note(ea, 4);
 #endif

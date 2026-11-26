@@ -324,28 +324,40 @@ HLE(coreinit, MEMInitAllocatorForDefaultHeap) {
     st32(a + 12, 0);
 }
 
-// The locked cache: 16 KiB of each core's L2 the game fills by DMA (bone transforms, FastMemCpy, the audio mixer).
-// Here a plain guest buffer per core, and a DMA is a copy done at once.
+// The locked cache: 16 KiB of a core's L2 the game fills by DMA (bone transforms, FastMemCpy, the audio mixer).
+// Here a plain guest buffer of each guest thread's own, and a DMA is a copy done at once. (One per core, shared by
+// the threads that preempt each other there, let one thread's copy overwrite another's buffer midway: the heap
+// corruption Gear's dlmalloc trapped on.) LCAlloc takes from the top of what is free, LCDealloc frees that block.
 namespace {
 constexpr uint32_t kLcSize = 0x4000;
-uint32_t g_lc[3] = {};
-uint32_t g_lc_used[3] = {};
-int lc_core() { int k = threads::current_core(); return k >= 0 && k < 3 ? k : 1; }
+struct LockedCache {
+    uint32_t base = 0;
+    std::map<uint32_t, uint32_t> blocks;  // offset -> size
+};
+LockedCache& lc() {
+    static thread_local LockedCache c;
+    if (!c.base) c.base = mem::runtime_alloc(kLcSize, 512);
+    return c;
+}
+uint32_t lc_free(const LockedCache& c) {
+    uint32_t used = 0;
+    for (auto& [o, n] : c.blocks) used = std::max(used, o + n);
+    return kLcSize - used;
+}
 uint32_t lc_blocks(uint32_t n) { return n ? n : 128; }  // 32 byte blocks; 0 means 128
 }  // namespace
-HLE(coreinit, LCGetAllocatableSize) { ret(c, kLcSize - g_lc_used[lc_core()]); }
+HLE(coreinit, LCGetAllocatableSize) { ret(c, lc_free(lc())); }
 HLE(coreinit, LCAlloc) {
-    int k = lc_core();
-    uint32_t size = (arg(c, 0) + 511) & ~511u;
-    if (!g_lc[k]) g_lc[k] = mem::runtime_alloc(kLcSize, 512);
-    if (g_lc_used[k] + size > kLcSize) { ret(c, 0); return; }
-    uint32_t p = g_lc[k] + g_lc_used[k];
-    g_lc_used[k] += size;
-    ret(c, p);
+    LockedCache& l = lc();
+    uint32_t size = (arg(c, 0) + 511) & ~511u, free = lc_free(l);
+    if (!size || size > free) { ret(c, 0); return; }
+    uint32_t offset = kLcSize - free;
+    l.blocks[offset] = size;
+    ret(c, l.base + offset);
 }
 HLE(coreinit, LCDealloc) {
-    int k = lc_core();
-    if (arg(c, 0) == g_lc[k]) g_lc_used[k] = 0;  // the game frees what it took, from the start
+    LockedCache& l = lc();
+    l.blocks.erase(arg(c, 0) - l.base);
 }
 HLE(coreinit, LCEnableDMA) { ret(c, 1); }
 HLE(coreinit, LCLoadDMABlocks) { memmove(mem::ptr(arg(c, 0)), mem::ptr(arg(c, 1)), lc_blocks(arg(c, 2)) * 32); }
