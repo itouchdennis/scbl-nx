@@ -22,6 +22,7 @@
 #include <unordered_map>
 
 #include "../runtime.h"
+#include "../write_watch.h"
 #include "fs_problems.h"  // (this fork, #47)
 #include "save_root.h"
 
@@ -270,6 +271,8 @@ HLE(coreinit, FSReadFile) {
     size_t n;
     {
         HostFsCall call;  // the calling thread waits for the disc; others on its core run
+        // the kernel writes guest memory here: write-protected texture pages would fail the read (write_watch.h)
+        wwatch::HostWrite w(dst, (uint32_t)std::min<uint64_t>((uint64_t)size * count, 0x100000000ull - dst));
         n = fread(mem::ptr(dst), 1, (size_t)size * count, f);
     }
     scbl_note_host_write("FSReadFile", dst, (uint32_t)n, c->lr);
@@ -386,6 +389,7 @@ HLE(coreinit, FSReadFileWithPos) {
     {
         HostFsCall call;
         if (fseeko(f, (off_t)pos, SEEK_SET) != 0) { ret(c, 0); return; }
+        wwatch::HostWrite w(dst, (uint32_t)std::min<uint64_t>((uint64_t)size * count, 0x100000000ull - dst));
         n = fread(mem::ptr(dst), 1, (size_t)size * count, f);
     }
     scbl_note_host_write("FSReadFileWithPos", dst, (uint32_t)n, c->lr);

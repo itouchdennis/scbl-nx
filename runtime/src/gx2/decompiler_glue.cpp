@@ -39,3 +39,12 @@ void select_decompiler_api(render::Api api) {
 #endif
 }
 void cemu_shim_log(const std::string& msg) { LOG("[decompiler] %s", msg.c_str()); }
+#include <cstdarg>
+void cemu_shim_printf(const char* fmt, ...) {
+    char text[512];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(text, sizeof text, fmt, ap);
+    va_end(ap);
+    LOG("[decompiler] %s", text);
+}

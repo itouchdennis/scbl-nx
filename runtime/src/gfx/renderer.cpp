@@ -296,7 +296,7 @@ void init() {
             const SDL_MessageBoxButtonData buttons[] = {
                 {SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "Quit"},
                 {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 1, "Install GPU driver..."}};
-            const SDL_MessageBoxData box{SDL_MESSAGEBOX_ERROR, nullptr, "Wind Waker HD", offer.c_str(), 2, buttons, nullptr};
+            const SDL_MessageBoxData box{SDL_MESSAGEBOX_ERROR, nullptr, "Splinter Cell Blacklist", offer.c_str(), 2, buttons, nullptr};
             int choice = 0;
             if (SDL_ShowMessageBox(&box, &choice) && choice == 1) {
                 gfxvk::drivers::request_install(true);
@@ -307,7 +307,7 @@ void init() {
         }
 #endif
         if (!hidden || !*hidden || !strcmp(hidden, "0"))
-            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Wind Waker HD", text.c_str(), nullptr);
+            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Splinter Cell Blacklist", text.c_str(), nullptr);
         fflush(stderr);
         _Exit(1);
 #else

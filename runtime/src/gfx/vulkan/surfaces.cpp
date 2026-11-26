@@ -1,3 +1,4 @@
+void log_msg(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 #include "background_shaders.h"
 #include "pass.h"
 #include "deferred_dispatch.h"
@@ -852,8 +853,11 @@ VkImageView sampled_texture_view(Surface* s,const uint32_t* texWords) {
     bool oneD=type==VK_IMAGE_VIEW_TYPE_1D||type==VK_IMAGE_VIEW_TYPE_1D_ARRAY;
     bool threeD=type==VK_IMAGE_VIEW_TYPE_3D;
     bool cube=type==VK_IMAGE_VIEW_TYPE_CUBE||type==VK_IMAGE_VIEW_TYPE_CUBE_ARRAY;
-    if((oneD&&s->imageType!=VK_IMAGE_TYPE_1D)||(threeD!=(s->imageType==VK_IMAGE_TYPE_3D))||(!oneD&&!threeD&&s->imageType!=VK_IMAGE_TYPE_2D))
+    if((oneD&&s->imageType!=VK_IMAGE_TYPE_1D)||(threeD!=(s->imageType==VK_IMAGE_TYPE_3D))||(!oneD&&!threeD&&s->imageType!=VK_IMAGE_TYPE_2D)) {
+        ::log_msg("[vulkan] sampled texture %08X: words dim %u, surface %ux%ux%u dim %u image type %d format %X gpuWritten %d",
+                  s->addr,(uint32_t)dim,s->width,s->height,s->slices,s->dim,(int)s->imageType,s->format,(int)s->gpuWritten);
         exception_report::raise("Vulkan sampled texture dimension does not match the backing image");
+    }
     if(cube&&(s->viewType!=VK_IMAGE_VIEW_TYPE_CUBE&&s->viewType!=VK_IMAGE_VIEW_TYPE_CUBE_ARRAY))
         exception_report::raise("Vulkan sampled cube requires a cube-compatible backing image");
     uint32_t selectors[4]={uint32_t(w4.get_DST_SEL_X()),uint32_t(w4.get_DST_SEL_Y()),uint32_t(w4.get_DST_SEL_Z()),uint32_t(w4.get_DST_SEL_W())};
@@ -1442,6 +1446,9 @@ Surface* find_or_create_surface(const SurfaceDesc& d,bool forRendering) {
         if(forRendering&&s->mips>1)continue;
         // a volume and a 2D array of the same size are different images (a volume's slices are its depth)
         bool sameVolume=(s->imageType==VK_IMAGE_TYPE_3D)==(dimType(d.dim)==VK_IMAGE_TYPE_3D);
+        // (scbl-nx) a sampled view needs the very image type: Blacklist renders into a 2x1 target and samples it as a
+        // 1D texture (sampled_texture_view cannot view a 2D image as 1D)
+        if(!forRendering&&s->imageType!=dimType(d.dim))sameVolume=false;
         if(s->width==d.width&&s->height==d.height&&s->format==d.format&&s->slices==d.slices&&sameVolume&&
            (forRendering||s->mips>=d.mips||s->gpuWritten)) {
             if(forRendering) { s->sizeClaim.request(d.sizeRequest,R.frame); return adopt_newer_alias(rescale(s)); }

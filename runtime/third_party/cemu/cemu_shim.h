@@ -97,9 +97,11 @@ template <typename... Args>
 inline void cemuLog_log(LogType, fmt::format_string<Args...> fmtstr, Args&&... args) { cemu_shim_log(fmt::format(fmtstr, std::forward<Args>(args)...)); }
 inline void cemuLog_log(LogType, std::string_view msg) { cemu_shim_log(std::string(msg)); }
 template <typename... Args>
-inline void cemuLog_logDebug(LogType, fmt::format_string<Args...>, Args&&...) {}
+inline void cemuLog_logDebug(LogType, fmt::format_string<Args...> fmtstr, Args&&... args) { cemu_shim_log(fmt::format(fmtstr, std::forward<Args>(args)...)); }
 #define debugBreakpoint() ((void)0)
-#define debug_printf(...) ((void)0)
+// (scbl-nx) the decompiler's notes (unknown clauses, unsupported instructions) into the log
+void cemu_shim_printf(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
+#define debug_printf(...) cemu_shim_printf(__VA_ARGS__)
 #define cemuLog_logOnce cemuLog_log
 #define cemuLog_logDebugOnce cemuLog_logDebug
 

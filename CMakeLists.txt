@@ -47,12 +47,42 @@ set(RUNTIME_SOURCES
   ${R}/hle/fs.cpp ${R}/hle/fs_problems.cpp ${R}/hle/padscore.cpp ${R}/hle/swkbd.cpp ${R}/hle/system_stubs.cpp
   ${R}/hle/ax.cpp
   ${R}/game_clock.cpp ${R}/native_quiescence.cpp ${R}/crash_memory.cpp ${R}/fixed_seed.cpp ${R}/main_profile.cpp
-  ${R}/write_watch.cpp ${R}/scbl/stubs.cpp ${R}/scbl/write_trace.cpp ${R}/scbl/heap_check.cpp ${R}/hle/scbl_coreinit.cpp ${R}/hle/scbl_offline.cpp
+  ${R}/write_watch.cpp ${R}/scbl/stubs.cpp ${R}/scbl/stubs_vulkan.cpp ${R}/platform/wayland_startup.cpp ${R}/scbl/write_trace.cpp ${R}/scbl/heap_check.cpp ${R}/hle/scbl_coreinit.cpp ${R}/hle/scbl_offline.cpp
   ${R}/render_prof.cpp ${R}/perf_metrics.cpp)
+# the renderer: vulkan (SDL3 window, Linux and Windows) or null (draws nothing: headless runs, CI)
+set(SCBL_RENDERER vulkan CACHE STRING "vulkan or null")
 file(GLOB GX2_SOURCES CONFIGURE_DEPENDS ${R}/gx2/*.cpp)
-list(APPEND GX2_SOURCES ${R}/scbl/null_backend.cpp)
+if(SCBL_RENDERER STREQUAL "null")
+  list(APPEND GX2_SOURCES ${R}/scbl/null_backend.cpp)
+else()
+  find_package(Vulkan 1.3 REQUIRED)
+  find_package(glslang CONFIG REQUIRED)
+  find_package(SDL3 CONFIG REQUIRED)
+  target_compile_definitions(cemu_latte PUBLIC ENABLE_VULKAN=1)  # the decompiler's GLSL emitter
+  file(GLOB VULKAN_SOURCES CONFIGURE_DEPENDS ${R}/gfx/vulkan/*.cpp)
+  list(APPEND GX2_SOURCES ${R}/gfx/renderer.cpp ${R}/gfx/display_modes.cpp ${VULKAN_SOURCES}
+       ${R}/platform/input_sdl.cpp ${R}/platform/mouse_sdl.cpp ${R}/platform/display_rate.cpp
+       ${R}/input_map.cpp ${R}/dynres.cpp ${R}/screenshot.cpp ${R}/render_objects.cpp ${R}/tv_pointer.cpp
+       ${R}/report_header.cpp ${R}/motion/dsu.cpp ${R}/motion/fusion.cpp ${R}/motion/motion.cpp ${R}/rumble.cpp
+       ${R}/cloud_scene.cpp ${R}/background_shaders.cpp)
+endif()
 set_source_files_properties(${GX2_SOURCES} PROPERTIES COMPILE_OPTIONS "-include;${CEMU_DIR}/cemu_shim.h")
 add_executable(scbl ${RUNTIME_SOURCES} ${GX2_SOURCES})
 target_include_directories(scbl PRIVATE runtime/include ${R} ${R}/gx2 runtime/third_party/fmt/include)
 target_compile_options(scbl PRIVATE -fno-strict-aliasing -w)
 target_link_libraries(scbl PRIVATE gamecode cemu_latte ZLIB::ZLIB Threads::Threads ${CMAKE_DL_LIBS})
+if(NOT SCBL_RENDERER STREQUAL "null")
+  # VK_NO_PROTOTYPES: the renderer loads every Vulkan function at run time (gfx/vulkan/loader.h); SDL loads the loader
+  target_compile_definitions(scbl PRIVATE WWHD_HAS_VULKAN=1 VK_NO_PROTOTYPES WWHD_SDL_HOST=1)
+  target_include_directories(scbl SYSTEM PRIVATE $<TARGET_PROPERTY:Vulkan::Vulkan,INTERFACE_INCLUDE_DIRECTORIES>
+                             runtime/third_party/imgui)
+  target_link_libraries(scbl PRIVATE glslang::glslang glslang::SPIRV glslang::glslang-default-resource-limits SDL3::SDL3)
+  # Dear ImGui's core (the Vulkan renderer's overlay draws with it)
+  target_sources(scbl PRIVATE runtime/third_party/imgui/imgui.cpp runtime/third_party/imgui/imgui_draw.cpp
+                 runtime/third_party/imgui/imgui_tables.cpp runtime/third_party/imgui/imgui_widgets.cpp)
+  # the Vulkan pipeline cache is keyed by the runtime's sources (recipes of an older runtime are not reused)
+  include(cmake/PipelineRuntimeIdentity.cmake)
+  wwhd_pipeline_runtime_identity("${CMAKE_SOURCE_DIR}" SCBL_PIPELINE_RUNTIME_ID)
+  set_property(SOURCE ${R}/gfx/vulkan/backend.cpp APPEND PROPERTY
+    COMPILE_DEFINITIONS "WWHD_PIPELINE_RUNTIME_ID=\"${SCBL_PIPELINE_RUNTIME_ID}\"")
+endif()

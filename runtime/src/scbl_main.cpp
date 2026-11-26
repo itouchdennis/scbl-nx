@@ -8,6 +8,10 @@
 
 #include "recomp_table.h"
 #include "runtime.h"
+#include <thread>
+#ifdef WWHD_HAS_VULKAN
+#include "gfx/renderer.h"
+#endif
 
 void mem_setup_heaps(uint32_t data_end);
 void mem_init_data_imports(uint32_t alloc_slot, uint32_t alloc_ex_slot, uint32_t free_slot);
@@ -77,8 +81,23 @@ int main(int argc, char** argv) {
     uint32_t arg0 = mem::runtime_alloc(16);
     mem::write_cstr(arg0, kRpx, 16);
     st32(argv_arr, arg0);
+#ifdef WWHD_HAS_VULKAN
+    // the window belongs to this thread (SDL); the game's main thread runs on its own
+    render::choose(argc, argv);
+    render::init();
+    static LoadedModule mod = m;
+    static uint32_t args = argv_arr;
+    std::thread([] {
+        threads::run_main(mod, 1, args);
+        LOG("[boot] game main thread returned");
+        log_flush();
+        std::exit(0);
+    }).detach();
+    render::run_main_loop();
+#else
     threads::run_main(m, 1, argv_arr);
     LOG("[boot] game main thread returned");
+#endif
     log_flush();
     return 0;
 }

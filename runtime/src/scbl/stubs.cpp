@@ -56,9 +56,11 @@ uint32_t snap_ld32(uint32_t ea) { return ld32(ea); }
 }
 
 // diagnostics and the host's platform extras
+#ifndef WWHD_SDL_HOST  // (the SDL host has them)
 namespace hostui {
 bool get(const char*, std::string&) { return false; }
 }
+#endif
 namespace perf_hint {
 void add_current_thread() {}
 }
@@ -101,9 +103,11 @@ namespace text_entry {
 bool start(const Request&, Done) { return false; }
 void dismiss() {}
 }  // namespace text_entry
+#ifndef WWHD_SDL_HOST
 namespace input {
 void prompt_text(const std::u16string&, int, std::function<void(bool, std::u16string)> done) { done(false, u""); }
 }
+#endif
 
 // audio output: silent until the platform layer has a device (SDL, libnx audren)
 namespace audio {
@@ -158,7 +162,7 @@ void draw_submitted(uint32_t) {}
 }
 // Wind Waker's 16:9 HUD handling and its cloud renderer
 namespace aspect {
-float on_swap() { return 0.0f; }
+float on_swap() { return 16.0f / 9.0f; }  // Blacklist draws 16:9 itself
 bool tagged_projection() { return false; }
 void layout_root_target(uint32_t, bool) {}
 void set_content_clip(bool) {}

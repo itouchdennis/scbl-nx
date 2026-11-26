@@ -648,6 +648,13 @@ bool decompile(Shader& shader, const uint32_t* regs, bool vertex, LatteFetchShad
         return output.shader && !output.shader->hasError && output.shader->strBuf_shaderSource;
     };
     if (!translate()) {
+        // (scbl-nx) what the decompiler was given
+        log_msg("[vulkan] %s shader at %08X size %X: decompiler %s, error %d, source %s; words %08X %08X %08X %08X",
+            vertex ? "vertex" : "pixel", address, size, output.shader ? "ran" : "gave none",
+            output.shader ? (int)output.shader->hasError : -1,
+            output.shader && output.shader->strBuf_shaderSource ? "yes" : "no",
+            size >= 4 ? __builtin_bswap32(((uint32_t*)program)[0]) : 0, size >= 8 ? __builtin_bswap32(((uint32_t*)program)[1]) : 0,
+            size >= 12 ? __builtin_bswap32(((uint32_t*)program)[2]) : 0, size >= 16 ? __builtin_bswap32(((uint32_t*)program)[3]) : 0);
         free_decompiler(output.shader); shader.error = "Latte GLSL translation failed"; return false;
     }
     if ((options.areaSampledTextures || options.emulateSamplerLodBias) && packReplacement && mods::cemu::has_shaders() &&
