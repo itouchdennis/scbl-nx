@@ -1,5 +1,6 @@
 // (scbl-nx) GX2 occlusion queries: see occlusion.h
 #include "occlusion.h"
+#include "runtime.h"
 
 #include <atomic>
 #include <mutex>
@@ -22,8 +23,17 @@ std::atomic<bool> g_supported{false};
 Token g_active;  // render thread only
 Backend g_backend;
 
+// (diagnosis) every 2000 finished queries: how many saw no sample at all
+uint64_t g_done = 0, g_zero = 0, g_timedOut = 0;
 void finish_if_done(Query& q) {
-    if (q.ended && !q.pending) q.ready = true;
+    if (!q.ended || q.pending || q.ready) return;
+    q.ready = true;
+    g_done++;
+    g_zero += q.samples == 0;
+    if (g_done % 2000 == 0) {
+        LOG("[gx2] occlusion queries: %llu done, %llu with 0 samples (%.0f%%), %llu timed out", (unsigned long long)g_done,
+            (unsigned long long)g_zero, 100.0 * double(g_zero) / double(g_done), (unsigned long long)g_timedOut);
+    }
 }
 
 }  // namespace
@@ -56,6 +66,7 @@ bool guest_result(uint32_t data, uint64_t& samples, bool* first_miss) {
         if (++q.polls < 4000) return false;
         q.ready = true;
         q.samples = 0x10000;
+        g_timedOut++;
     }
     samples = q.samples;
     return true;
