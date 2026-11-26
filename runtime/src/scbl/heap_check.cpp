@@ -128,3 +128,68 @@ extern "C" void hook_0206DCB4(Cpu* c) {
     f_0206DCB4_orig(c);
     check(c, self, "Free");
 }
+
+// Gear's page heap (Gear::MemHeap, static): AllocAlign(size, align) -> pages, Free(ptr, size). Every live range is
+// kept here; a range given out over a live one, or a Free that is not one, is logged with both callers.
+#include <map>
+extern "C" void f_0208FF44_orig(Cpu* c);
+extern "C" void f_02090728_orig(Cpu* c);
+namespace {
+struct Range { uint32_t size, lr, thread; };
+std::mutex g_pages_m;
+std::map<uint32_t, Range> g_pages;
+
+void page_chain(Cpu* c, const char* what) {
+    char chain[256];
+    int len = snprintf(chain, sizeof chain, "[pages] %s calls: %08X", what, c->lr);
+    for (uint32_t sp = c->r[1], k = 0; k < 12 && sp >= 0x10000; k++) {
+        uint32_t prev = ld32(sp);
+        if (!prev || prev <= sp) break;
+        len += snprintf(chain + len, sizeof chain - len, " <- %08X", ld32(prev + 4));
+        sp = prev;
+    }
+    LOG("%s", chain);
+}
+}  // namespace
+
+extern "C" void hook_0208FF44(Cpu* c) {
+    if (!on()) { f_0208FF44_orig(c); return; }
+    uint32_t size = c->r[3], align = c->r[4], lr = c->lr;
+    f_0208FF44_orig(c);
+    uint32_t p = c->r[3];
+    if (!p || !size) return;
+    std::lock_guard<std::mutex> lk(g_pages_m);
+    auto it = g_pages.upper_bound(p);
+    if (it != g_pages.begin()) {
+        auto prev = std::prev(it);
+        if (prev->first + prev->second.size > p) {
+            LOG("[pages] AllocAlign(%X, %X) -> %08X lr %08X over the live %08X+%X (lr %08X thread %08X)", size, align, p, lr,
+                prev->first, prev->second.size, prev->second.lr, prev->second.thread);
+            page_chain(c, "AllocAlign");
+        }
+    }
+    if (it != g_pages.end() && it->first < p + size) {
+        LOG("[pages] AllocAlign(%X, %X) -> %08X lr %08X over the live %08X+%X (lr %08X thread %08X)", size, align, p, lr,
+            it->first, it->second.size, it->second.lr, it->second.thread);
+        page_chain(c, "AllocAlign");
+    }
+    g_pages[p] = {size, lr, threads::current_thread()};
+}
+
+extern "C" void hook_02090728(Cpu* c) {
+    if (!on()) { f_02090728_orig(c); return; }
+    uint32_t p = c->r[3], size = c->r[4];
+    {
+        std::lock_guard<std::mutex> lk(g_pages_m);
+        auto it = g_pages.find(p);
+        if (it == g_pages.end()) {
+            LOG("[pages] Free(%08X, %X) lr %08X: not a live range", p, size, c->lr);
+            page_chain(c, "Free");
+        } else {
+            if (it->second.size != size)
+                LOG("[pages] Free(%08X, %X) lr %08X: given out as %X (lr %08X)", p, size, c->lr, it->second.size, it->second.lr);
+            g_pages.erase(it);
+        }
+    }
+    f_02090728_orig(c);
+}

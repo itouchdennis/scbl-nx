@@ -1,3 +1,5 @@
-# Gear::MemAllocDl283 Alloc and Free: runtime/src/scbl/heap_check.cpp (SCBL_HEAP_CHECK=1)
+# Gear::MemAllocDl283 Alloc and Free, Gear::MemHeap AllocAlign and Free: runtime/src/scbl/heap_check.cpp (SCBL_HEAP_CHECK=1)
 0206D46C
 0206DCB4
+0208FF44
+02090728
