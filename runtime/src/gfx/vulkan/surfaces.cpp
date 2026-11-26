@@ -260,6 +260,16 @@ float nominal_height(const Surface* s) { return s ? float(s->extent.height) / s-
 // CB_COLORn_BASE holds the full guest address; CB_COLORn_TILE/FRAG hold width/height (our convention).
 constexpr uint32_t kDim2D = 1, kDim3D = 2, kDim2DArray = 5;
 
+// (scbl-nx) a macro-tiled colour buffer's address carries its swizzle (bits 8-10, as CB_COLORn_BASE on the console);
+// the surface is the one at the address without them, as a texture of the same memory is looked up (sampled_texture,
+// Cemu's LatteMRT). Without this the game's G-buffer (swizzled) was a different surface from the texture its light
+// passes read, so they lit with empty normals.
+static void split_swizzle(SurfaceDesc& d) {
+    if (!Latte::TM_IsMacroTiled(static_cast<Latte::E_HWTILEMODE>(d.tileMode))) return;
+    d.swizzle = d.addr & 0x700;
+    d.addr &= ~0x700u;
+}
+
 Surface* color_target(const uint32_t* regs, int i, uint32_t* slice, gfx::SizeRequest claim) {
     uint32_t base = regs[mmCB_COLOR0_BASE + i];
     if (!base) return nullptr;
@@ -280,6 +290,7 @@ Surface* color_target(const uint32_t* regs, int i, uint32_t* slice, gfx::SizeReq
     d.pitch = pitch;
     d.format = ((info >> 2) & 0x3F) | numberBits[(info >> 12) & 7];
     d.tileMode = (info >> 8) & 0xF;
+    split_swizzle(d);
     d.slices = slices;
     if (volume && !R.imageView2DOn3DImage) {
         // the device cannot render into a volume slice (portability subset without imageView2DOn3DImage):
@@ -332,6 +343,7 @@ Surface* surface_from_color_buffer(uint32_t addr, uint32_t* firstSlice, uint32_t
     d.pitch = cb->surface.pitch;
     d.format = (uint32_t)cb->surface.format.value();
     d.tileMode = (uint32_t)cb->surface.tileMode.value();
+    split_swizzle(d);
     // clears and copies to the screen: the game clears the point-light buffer before its passes draw it,
     // also after the pause menu, when their claim is old (gfx/target_size.h)
     d.sizeRequest.keeps = true;

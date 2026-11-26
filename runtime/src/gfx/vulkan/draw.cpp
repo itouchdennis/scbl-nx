@@ -1,3 +1,4 @@
+#include <unistd.h>
 #include "vertex_cpu_policy.h"
 #include <set>
 #include <tuple>
@@ -2339,6 +2340,27 @@ bool resolve_replay_targets(const uint32_t* r, vk::Shader* ps, DrawTargets& targ
   cache = {R.frame, gx2::g_full_state_version, g_surface_epoch, stereo_eye_size_generation(), ps, targets};
   return true;
 }
+// (scbl-nx) SCBL_DRAW_TRACE=<frame>[:<frames>]: every draw of those frames with its state, targets and the surfaces
+// its textures resolved to (a frame capture without a capture tool)
+static bool g_draw_trace = false;
+static bool draw_trace_frame() {
+  static const uint64_t from = getenv("SCBL_DRAW_TRACE") ? strtoull(getenv("SCBL_DRAW_TRACE"), nullptr, 10) : 0;
+  static const uint64_t n = getenv("SCBL_DRAW_TRACE") && strchr(getenv("SCBL_DRAW_TRACE"), ':') ? strtoull(strchr(getenv("SCBL_DRAW_TRACE"), ':') + 1, nullptr, 10) : 1;
+  if (from && R.frame >= from && R.frame < from + n) return true;
+  // SCBL_DRAW_TRACE_FILE=<path>: once that file appears, the next two frames (the file is removed)
+  static const char* file = getenv("SCBL_DRAW_TRACE_FILE");
+  static uint64_t checked = ~0ull, until = 0;
+  if (file && checked != R.frame) {
+    checked = R.frame;
+    if (!access(file, F_OK)) { unlink(file); until = R.frame + 2; LOG("[draw] trace frames %llu-%llu", (unsigned long long)R.frame, (unsigned long long)until - 1); }
+  }
+  return R.frame < until;
+}
+static void trace_surface(char* out, size_t n, const Surface* s) {
+  if (!s) { snprintf(out, n, "-"); return; }
+  snprintf(out, n, "%08X %ux%ux%u f%X d%u%s%s img%ux%u", s->addr, s->width, s->height, s->slices, s->format, s->dim,
+           s->isDepth ? " DEPTH" : "", s->gpuWritten ? " gpu" : " cpu", s->extent.width, s->extent.height);
+}
 // A sampled texture of a stage (both paths): lookup, AO substitution and the write-tracking check.
 // substituted: the private AO image replaced the guest texture.
 Surface* resolve_texture(const uint32_t* r, vk::Shader* sh, uint32_t unit, bool* substituted = nullptr) {
@@ -2355,6 +2377,12 @@ Surface* resolve_texture(const uint32_t* r, vk::Shader* sh, uint32_t unit, bool*
     else reach = std::max(uint32_t(s1.get_MIN_LOD()), uint32_t(s1.get_MAX_LOD())) / 64 + 2;
   }
   auto *s = sampled_texture(r + texbase + unit * 7, sh->dec->textureUsesDepthCompare[unit], reach);
+  if (g_draw_trace) {
+    const uint32_t* w = r + texbase + unit * 7;
+    char b[160]; trace_surface(b, sizeof b, s);
+    LOG("[draw]   %s tex%u words %08X %08X addr %08X fmt %X%s -> %s", sh->vertex ? "vs" : "ps", unit, w[0], w[1], w[2] << 8,
+        w[1] & 0x3F, sh->dec->textureUsesDepthCompare[unit] ? " cmp" : "", b);
+  }
   // debug D-sweep (WWHD_DSWEEP): a swept model can sample a texture its actor sets by code. An earlier texture stands
   // in (pipelines do not depend on the texture); its texture words replace the missing ones in this draw's
   // register copy, so the view matches.
@@ -3351,6 +3379,17 @@ void draw(const uint32_t *r, uint32_t prim, uint32_t count, uint32_t indexType,
   auto& slices = targets.slices;
   Surface* depth = targets.depth;
   const uint32_t depthSlice = targets.depthSlice, width = targets.width, height = targets.height;
+  g_draw_trace = draw_trace_frame();
+  if (g_draw_trace) {
+    char c0[160], c1[160], c2[160], dd[160];
+    trace_surface(c0, sizeof c0, colors[0]); trace_surface(c1, sizeof c1, colors[1]); trace_surface(c2, sizeof c2, colors[2]);
+    trace_surface(dd, sizeof dd, depth);
+    LOG("[draw] f%llu #%llu prim %u n %u inst %u vs %08X ps %08X db %08X sref %08X/%08X cc %08X bl0 %08X mask %08X clip %08X",
+        (unsigned long long)R.frame, (unsigned long long)R.drawCount, prim, count, instances, r[mmSQ_PGM_START_VS] << 8,
+        r[mmSQ_PGM_START_PS] << 8, r[REGADDR::DB_DEPTH_CONTROL], r[REGADDR::DB_STENCILREFMASK], r[REGADDR::DB_STENCILREFMASK_BF],
+        r[REGADDR::CB_COLOR_CONTROL], r[REGADDR::CB_BLEND0_CONTROL], r[REGADDR::CB_TARGET_MASK], r[REGADDR::PA_CL_CLIP_CNTL]);
+    LOG("[draw]   rt0 %s | rt1 %s | rt2 %s | depth %s | %ux%u", c0, c1, c2, dd, width, height);
+  }
   const float sx = targets.sx, sy = targets.sy;
   clouds_before_draw(r, ps, colors[0], slices[0], depth);  // clouds.cpp: cloud shadows
   rprof::mark(rprof::kTargets);
