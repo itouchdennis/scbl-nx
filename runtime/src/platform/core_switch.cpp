@@ -140,7 +140,9 @@ extern "C" int __wrap_thrd_create(void* thread, int (*fn)(void*), void* arg) {
 namespace {
 struct GuestRange { uint32_t start, size; };
 constexpr GuestRange kGuestRanges[] = {
-    {0x00010000, 0x04000000 - 0x00010000},  // low memory and .text / .rodata of cking.rpx
+    // (scbl-nx) low memory and Blacklist.rpx's .text (50 MB from 0x02000020, to 0x05028394: the recompiled code
+    // runs natively, but the loader copies it and the game reads its own code tables)
+    {0x00010000, 0x05100000 - 0x00010000},
     {mem::kMem2Start, mem::kMem2End - mem::kMem2Start},
     {mem::kRuntimeStart, mem::kRuntimeEnd - mem::kRuntimeStart},
     {0xC0000000, 0x02100000},          // import slots, data imports, host function addresses
