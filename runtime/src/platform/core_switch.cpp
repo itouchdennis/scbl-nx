@@ -142,7 +142,9 @@ struct GuestRange { uint32_t start, size; };
 constexpr GuestRange kGuestRanges[] = {
     // (scbl-nx) low memory and Blacklist.rpx's .text (50 MB from 0x02000020, to 0x05028394: the recompiled code
     // runs natively, but the loader copies it and the game reads its own code tables)
-    {0x00010000, 0x05100000 - 0x00010000},
+    // (scbl-nx) from 0: the game reads through a null pointer at a mission load (its level unload, 2026-11-28),
+    // which the desktop builds (all of the window mapped) answer with zeros; unbacked here it ended the game
+    {0x00000000, 0x05100000},
     {mem::kMem2Start, mem::kMem2End - mem::kMem2Start},
     {mem::kRuntimeStart, mem::kRuntimeEnd - mem::kRuntimeStart},
     {0xC0000000, 0x02100000},          // import slots, data imports, host function addresses
