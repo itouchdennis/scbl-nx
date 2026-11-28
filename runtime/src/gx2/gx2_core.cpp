@@ -2217,6 +2217,15 @@ HLE(gx2, GX2QueryGetOcclusionResult) {  // (query, u64* samples) -> whether the 
         // not there yet: a game that waits for it (Blacklist's IDirect3DQuery9::GetData spins, invalidating the
         // query memory each time) gets its recorded work sent to the GPU once, and gives the render thread time
         if (first) emit_host(OP_FLUSH, {});
+        // (scbl-nx) a thread that stages its commands (the presenting one, core 1's) hands the invalidates of its
+        // polls over at once: the render thread collects the GPU's results at them. Left in the staging buffer the
+        // results came only when the poll gave up (Paladin: ~1 fps, 2026-11-28), and a flush now and then sends work
+        // recorded since
+        else {
+            static thread_local uint32_t misses = 0;
+            if ((++misses & 63) == 0) emit_host(OP_FLUSH, {});
+            else publish_staged();
+        }
         static const bool stats = getenv("WWHD_SYNC_STATS") != nullptr;
         const auto t0 = std::chrono::steady_clock::now();
         std::this_thread::sleep_for(std::chrono::microseconds(100));
