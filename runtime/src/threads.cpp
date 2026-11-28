@@ -167,6 +167,10 @@ void mem_set_base_heaps(uint32_t slots);
 
 bool g_trace_msg = getenv("WWHD_TRACE_MSG") != nullptr;
 static std::mutex g_threads_mutex;
+#ifndef _WIN32
+static std::mutex g_reap_mutex;              // (scbl-nx) exited host threads to join (reap_exited_threads)
+static std::vector<pthread_t> g_reap;
+#endif
 static std::unordered_map<uint32_t, HostThread*> g_threads;  // by guest OSThread*
 static thread_local HostThread* t_self = nullptr;
 static thread_local Cpu* t_cpu = nullptr;
@@ -968,13 +972,35 @@ static void* thread_main(void* p) {
     }
 #endif
     TRACE("[thread] %s exited with %08X", name.c_str(), rv);
+#ifndef _WIN32
+    if (!ht->is_main) {  // (joined at the next thread start: reap_exited_threads)
+        std::lock_guard<std::mutex> lk(g_reap_mutex);
+        g_reap.push_back(pthread_self());
+    }
+#endif
     return nullptr;
 }
 
 #ifdef _WIN32
 static DWORD WINAPI windows_thread_main(void* p) { thread_main(p); return 0; }
 #endif
+// (scbl-nx) exited guest threads' host threads, joined at the next start: only a join frees a host thread on the
+// Switch (its kernel thread and handle; a detached one kept both), and Blacklist ends and makes threads at each load:
+// at the process's limit of 96 it could not make one ("Not enough space") and ended
+#ifndef _WIN32
+static void reap_exited_threads() {
+    std::vector<pthread_t> v;
+    {
+        std::lock_guard<std::mutex> lk(g_reap_mutex);
+        v.swap(g_reap);
+    }
+    for (pthread_t t : v) pthread_join(t, nullptr);
+}
+#endif
 static void start_host_thread(HostThread* ht) {
+#ifndef _WIN32
+    reap_exited_threads();
+#endif
 #ifdef _WIN32
     ht->pt=CreateThread(nullptr,64<<20,windows_thread_main,ht,STACK_SIZE_PARAM_IS_A_RESERVATION,nullptr);
     if(!ht->pt)fatal("cannot create guest thread (error=%lu)",GetLastError());
@@ -1015,10 +1041,6 @@ static void start_host_thread(HostThread* ht) {
 #endif
     // (this fork) a failed create left ht->pt unset: run_main's join then read a null thread (a data abort at start)
     if (rc) fatal("cannot create guest thread (error=%d: %s)", rc, strerror(rc));
-    // (scbl-nx) only the main thread is joined (run_main): every other one is detached, so an exited guest thread's
-    // host thread, its stack (2-16 MiB on the Switch) and its handle are freed. Blacklist ends and makes threads at
-    // each load: kept, they used up the console's threads and the game ended making one ("Not enough space")
-    if (!ht->is_main) pthread_detach(ht->pt);
 #endif
 }
 
