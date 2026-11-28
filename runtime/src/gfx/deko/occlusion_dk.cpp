@@ -34,6 +34,9 @@ void begin(const occlusion::Token& t) {
     for (Open& o : g_open)
         if (!o.ended) o.abandoned = o.ended = true;
     occlusion_poll();
+    // (scbl-nx) the frame's commands may not have started (a query right after a present, before any draw): its
+    // reports went into a command buffer submit_commands does not send outside a frame (Paladin, ~1 fps)
+    begin_commands();
     occlusion::add_pending(t);
     if (g_free.empty()) {  // (more open than the memory holds: counted as visible)
         occlusion::add_result(t, 0x10000);
@@ -49,6 +52,7 @@ void begin(const occlusion::Token& t) {
 }
 
 void end(const occlusion::Token& t) {
+    begin_commands();
     for (Open& o : g_open)
         if (!o.ended && o.token.data == t.data && o.token.generation == t.generation) {
             dkCmdBufReportCounter(R.cmd, DkCounter_SamplesPassed, report_gpu(o.pair, 1));
