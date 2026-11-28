@@ -1978,7 +1978,12 @@ void copy_surface(uint32_t srcAddr, uint32_t srcMip, uint32_t srcSlice, uint32_t
         } else  // depth (2D engine), the same image, or resampled between internal resolutions
             blit(gpuSrc, gpuLevel, srcSlice, cw, ch, dst, 0, dstSlice, cw, ch);
         mark_gpu_written(dst);
-        if (dst->writebackPending) guest_writeback();  // the game reads it when GX2CopySurface returns
+        // (scbl-nx) the copy's linear destination waits for the next GX2DrawDone / GX2WaitTimeStamp, where a game must
+        // synchronise before it reads GPU results on the console too (a copy is asynchronous there). Written back here
+        // at once, each copy waited for the whole GPU: Blacklist's histogram reduction copies ten times a frame, and the
+        // GPU stood idle at every frame's start. WWHD_DK_COPY_WRITEBACK_NOW=1: at once, as Wind Waker's Picto Box needs
+        static const bool now = getenv("WWHD_DK_COPY_WRITEBACK_NOW") && *getenv("WWHD_DK_COPY_WRITEBACK_NOW") == '1';
+        if (now && dst->writebackPending) guest_writeback();
         return;
     }
     // CPU copy between guest layouts
