@@ -1850,6 +1850,7 @@ static void guest_writeback_impl(bool async) {
         dkQueueSubmitCommands(R.queue, dkCmdBufFinishList(cmd));
         if (async) {
             dkQueueSignalFence(R.queue, &g_wbFlight.fence, true);
+            dkQueueFlush(R.queue);  // (the signal's flush is the GPU caches': the queue itself still needs sending)
             g_wbFlight.on = true;
             g_wbFlight.items = std::move(items);
             g_wbFlight.total = total;
