@@ -774,7 +774,7 @@ uint64_t game_sync_wait_ns() { return g_sync_wait_ns.load(std::memory_order_rela
 uint64_t game_syncs() { return g_syncs.load(std::memory_order_relaxed); }
 // debug: WWHD_SYNC_STATS=1 logs, every 5 s, how often each caller waited for the render thread to
 // catch up (render_sync) and for how long
-enum SyncSite { kSyncShutdown, kSyncFlip, kSyncDrawDone, kSyncVsyncUncapped, kSyncVsyncFlip, kSyncSaveState, kSyncCopySurface, kSyncSites };
+enum SyncSite { kSyncShutdown, kSyncFlip, kSyncDrawDone, kSyncVsyncUncapped, kSyncVsyncFlip, kSyncSaveState, kSyncCopySurface, kSyncWaitTs, kSyncSites };
 static void sync_stat(int site, std::chrono::steady_clock::duration waited) {
     static const bool on = getenv("WWHD_SYNC_STATS") != nullptr;
     if (!on) return;
@@ -787,7 +787,7 @@ static void sync_stat(int site, std::chrono::steady_clock::duration waited) {
     const auto now = std::chrono::steady_clock::now();
     if (now - t0 < std::chrono::seconds(5)) return;
     const double secs = std::chrono::duration<double>(now - t0).count();
-    static const char* names[kSyncSites] = {"shutdown", "flip", "DrawDone", "vsync-uncapped", "vsync-flip", "savestate", "CopySurface"};
+    static const char* names[kSyncSites] = {"shutdown", "flip", "DrawDone", "vsync-uncapped", "vsync-flip", "savestate", "CopySurface", "WaitTimeStamp"};
     char buf[400];
     int k = snprintf(buf, sizeof buf, "[gx2] render_sync per second:");
     for (int i = 0; i < kSyncSites; i++)
@@ -815,7 +815,7 @@ static void render_sync(int site = kSyncShutdown) {
             const auto waited = std::chrono::steady_clock::now() - t;
             sync_stat(site, waited);
             if (rprof::enabled())
-                rprof::add_sync(site == kSyncDrawDone ? rprof::kSyncDrawDone : site == kSyncCopySurface ? rprof::kSyncCopySurface
+                rprof::add_sync(site == kSyncDrawDone || site == kSyncWaitTs ? rprof::kSyncDrawDone : site == kSyncCopySurface ? rprof::kSyncCopySurface
                                 : site == kSyncFlip || site == kSyncVsyncFlip ? rprof::kSyncFlip : rprof::kSyncOther,
                                 (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(waited).count());
         }
@@ -1749,10 +1749,14 @@ HLE(gx2, GX2Invalidate) {
 
 // ---------------------------------------------------------------- submission and presentation
 HLE(gx2, GX2Flush) { emit_host(OP_FLUSH, {}); }
+static void retire_timestamps(uint64_t upTo);
+uint64_t submitted_timestamp();
 HLE(gx2, GX2DrawDone) {
+    const uint64_t covers = submitted_timestamp();
     BlockingScope b;
     emit_host(OP_DRAW_DONE, {});
     render_sync(kSyncDrawDone);
+    retire_timestamps(covers);
     ret(c, 1);
 }
 namespace dtrace { void on_swap(uint64_t swap, uint64_t steps); }
@@ -2108,12 +2112,37 @@ void gx2_ss_load(ss::Reader& r) {
 // GX2DrawDone does. What was submitted counts as retired: the game polls it, and the render thread copies what it
 // reads from guest memory when a command is queued.
 static std::atomic<uint64_t> g_ts_submitted{1};
+static std::atomic<uint64_t> g_ts_retired{0};
+uint64_t submitted_timestamp() { return g_ts_submitted.load(); }  // every timestamp up to it: done on the GPU (after a full wait)
+static void retire_timestamps(uint64_t upTo) {
+    uint64_t r = g_ts_retired.load();
+    while (r < upTo && !g_ts_retired.compare_exchange_weak(r, upTo)) {}
+}
 HLE(gx2, GX2GetLastSubmittedTimeStamp) { ret64(c, g_ts_submitted.fetch_add(1) + 1); }
 HLE(gx2, GX2GetRetiredTimeStamp) { ret64(c, g_ts_submitted.load()); }
 HLE(gx2, GX2WaitTimeStamp) {
+    // (diagnosis, WWHD_SYNC_STATS) how far behind the newest timestamp the waited one is
+    static const bool stats = getenv("WWHD_SYNC_STATS") != nullptr;
+    if (stats) {
+        static uint64_t n = 0, lagSum = 0, latest = 0;
+        const uint64_t ts = (uint64_t(arg(c, 0)) << 32) | arg(c, 1), now = g_ts_submitted.load();
+        n++;
+        lagSum += now > ts ? now - ts : 0;
+        latest += ts >= now;
+        if (n % 200 == 0)
+            LOG("[gx2] GX2WaitTimeStamp: %llu waits, %llu for the newest timestamp, mean lag %.1f (last %llu of %llu)",
+                (unsigned long long)n, (unsigned long long)latest, double(lagSum) / double(n), (unsigned long long)ts,
+                (unsigned long long)now);
+    }
+    // a timestamp an earlier wait (or GX2DrawDone) already covered has retired: no new trip to the idle GPU
+    // (Blacklist waits for old ones about a third of the time)
+    const uint64_t ts = (uint64_t(arg(c, 0)) << 32) | arg(c, 1);
+    if (ts <= g_ts_retired.load()) { ret(c, 1); return; }
+    const uint64_t covers = g_ts_submitted.load();
     BlockingScope b;
     emit_host(OP_DRAW_DONE, {});
-    render_sync(kSyncDrawDone);
+    render_sync(kSyncWaitTs);
+    retire_timestamps(covers);
     ret(c, 1);
 }
 // occlusion queries (occlusion.h): counted by the renderer when it can, else everything is visible
