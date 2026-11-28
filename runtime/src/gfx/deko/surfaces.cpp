@@ -722,6 +722,11 @@ void upload_surface(Surface* s) {
     // address (gfx/gl: staggering by address bits made many come due in the same frame).
     const uint64_t phase = R.frame + ((uint32_t(s->addr) * 0x9E3779B1u) >> 20);
     bool full = s->dirty || !s->dataSize || (phase & 255) == 0;
+    // (scbl-nx) a small texture the CPU has changed before (Blacklist's glyph cache: a new subtitle's letters) in
+    // full every 4th frame: the sparse samples missed a letter or two, which stayed garbage until the full check
+    // every 256 frames (2026-11-28)
+    if (!full && s->reuploads && s->dataSize && s->dataSize <= (2u << 20) && (phase & 3) == 0) full = true;
+    if (!full && s->dataSize && s->dataSize <= (1u << 20) && (phase & 63) == 0) full = true;  // (its first change)
     if (!full && R.frame - s->changedFrame >= 64 && (phase & 3) != 0) return;
     ScopedTime timer{R.perf.uploadNs};
     uint64_t sparse = sparse_hash(s);
@@ -758,6 +763,7 @@ void upload_surface(Surface* s) {
     s->contentHash = hash;
     note_write(s);
     s->dirty = false;
+    if (s->changedFrame) s->reuploads++;
     s->changedFrame = R.frame;
     if (scale != 1.0f) rescale_surface(s, scale, true);
 }

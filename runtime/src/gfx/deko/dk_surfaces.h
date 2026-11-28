@@ -139,6 +139,7 @@ struct Surface {
     // draw path keeps such a lookup while this is unchanged (WWHD_DK_TEX_SHARED_CACHE). Null for private copies.
     uint64_t* addrWrites = nullptr;
     uint64_t changedFrame = 0;   // the last frame its guest data was uploaded (upload_surface)
+    uint32_t reuploads = 0;      // (scbl-nx) uploads after the first: the CPU changes it while the game runs
     // texture eviction (issue #11, surfaces.cpp): the recording frame of its last lookup or sampling draw; evicted:
     // its image, views and descriptors were freed (a texture made again from guest memory at its next lookup)
     uint64_t useFrame = 0;
