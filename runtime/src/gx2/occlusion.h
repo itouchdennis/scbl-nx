@@ -27,6 +27,7 @@ bool guest_result(uint32_t data, uint64_t& samples, bool* first_miss = nullptr);
 struct Backend {
     void (*begin)(const Token& t) = nullptr;
     void (*end)(const Token& t) = nullptr;
+    void (*describe)(uint32_t data, char* out, size_t size) = nullptr;  // (scbl-nx, diagnosis) its state there
 };
 void set_backend(const Backend& b);
 

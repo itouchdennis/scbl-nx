@@ -1233,12 +1233,13 @@ void begin_commands() {
 
 // The commands recorded so far go to the GPU (dk_draw.h): GX2Flush, GX2DrawDone and every few hundred draws
 // (draw.cpp), so the GPU starts on a frame before it is complete. Recording continues in the same frame.
+uint64_t occlusion_reports();  // (occlusion_dk.cpp)
 void submit_commands(const char* why) {
     if (!frame_open()) return;
     // nothing recorded since the last submit: nothing to send
     static uint64_t lastWork = ~0ull;
     const uint64_t work = R.drawCount + R.counts.clears + R.counts.copies + R.counts.scans + R.perf.uploads +
-                          R.perf.feedbackCopies + R.perf.writebacks + R.perf.flushes;
+                          R.perf.feedbackCopies + R.perf.writebacks + R.perf.flushes + occlusion_reports();
     if (work == lastWork) return;
     const uint64_t t0 = now_ns();
     {
@@ -1252,7 +1253,7 @@ void submit_commands(const char* why) {
     if (!strcmp(why, "draws")) R.perf.midFrameSubmits++;
     R.perf.flushNs += now_ns() - t0;
     lastWork = R.drawCount + R.counts.clears + R.counts.copies + R.counts.scans + R.perf.uploads +
-               R.perf.feedbackCopies + R.perf.writebacks + R.perf.flushes;
+               R.perf.feedbackCopies + R.perf.writebacks + R.perf.flushes + occlusion_reports();
     if (g_traceFrame) trace_event("submit (%s)", why);
 }
 

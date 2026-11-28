@@ -22,6 +22,7 @@ std::unordered_map<uint32_t, Query> g_queries;
 std::atomic<bool> g_supported{false};
 Token g_active;  // render thread only
 Backend g_backend;
+std::atomic<uint64_t> g_ops[4];  // (diagnosis) begins, ends, ends of another query, ends of a stale generation
 
 // (diagnosis) every 2000 finished queries: how many saw no sample at all
 uint64_t g_done = 0, g_zero = 0, g_timedOut = 0;
@@ -64,6 +65,16 @@ bool guest_result(uint32_t data, uint64_t& samples, bool* first_miss) {
         // game that waits for it: after many polls it counts as visible
         if (first_miss) *first_miss = q.polls == 0;
         if (++q.polls < 4000) return false;
+        static int logged = 0;  // (scbl-nx, diagnosis) why a query never came back
+        if (logged++ < 12) {
+            char d[256] = "";
+            if (g_backend.describe) g_backend.describe(data, d, sizeof d);
+            LOG("[gx2] occlusion query %08X timed out: generation %u, ended %d, pending %u, samples %llu; render thread's "
+                "open query %08X/%u; ops: %llu begins, %llu ends (%llu of another query, %llu stale); renderer: %s", data,
+                q.generation, int(q.ended), q.pending, (unsigned long long)q.samples, g_active.data, g_active.generation,
+                (unsigned long long)g_ops[0].load(), (unsigned long long)g_ops[1].load(), (unsigned long long)g_ops[2].load(),
+                (unsigned long long)g_ops[3].load(), d);
+        }
         q.ready = true;
         q.samples = 0x10000;
         g_timedOut++;
@@ -74,19 +85,21 @@ bool guest_result(uint32_t data, uint64_t& samples, bool* first_miss) {
 
 void render_op(uint32_t begin, uint32_t data, uint32_t generation) {
     if (begin) {
+        g_ops[0]++;
         g_active = Token{data, generation};
         if (g_backend.begin) g_backend.begin(g_active);
         return;
     }
     // the end belongs to the begin the render thread saw last at this address (the game may already have begun the
     // next one on its thread)
-    if (g_active.data != data) return;
+    g_ops[1]++;
+    if (g_active.data != data) { g_ops[2]++; return; }
     generation = g_active.generation;
     if (g_backend.end) g_backend.end(g_active);
     g_active = Token{};
     std::lock_guard<std::mutex> lk(g_mutex);
     auto it = g_queries.find(data);
-    if (it == g_queries.end() || it->second.generation != generation) return;
+    if (it == g_queries.end() || it->second.generation != generation) { g_ops[3]++; return; }
     it->second.ended = true;
     finish_if_done(it->second);
 }

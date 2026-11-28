@@ -20,6 +20,7 @@ struct Open {
 };
 std::deque<Open> g_open;        // render thread
 std::vector<uint32_t> g_free;  // render thread
+uint64_t g_reports = 0;         // (scbl-nx) reports recorded: work for submit_commands
 
 volatile uint64_t* report(uint32_t pair, uint32_t which) {
     return reinterpret_cast<volatile uint64_t*>(query_memory().cpu + kQuerySize + pair * 32 + which * 16);
@@ -43,6 +44,7 @@ void begin(const occlusion::Token& t) {
     report(pair, 0)[1] = 0;
     report(pair, 1)[1] = 0;
     dkCmdBufReportCounter(R.cmd, DkCounter_SamplesPassed, report_gpu(pair, 0));
+    g_reports++;
     g_open.push_back({t, pair, false});
 }
 
@@ -50,12 +52,17 @@ void end(const occlusion::Token& t) {
     for (Open& o : g_open)
         if (!o.ended && o.token.data == t.data && o.token.generation == t.generation) {
             dkCmdBufReportCounter(R.cmd, DkCounter_SamplesPassed, report_gpu(o.pair, 1));
+            g_reports++;
             o.ended = true;
             return;
         }
 }
 
 }  // namespace
+
+// (scbl-nx) submit_commands counts these as work: a query with no draw between its begin and end recorded only its
+// reports, the flushes of a game spinning on its result sent nothing, and the result never came (Paladin, ~1 fps)
+uint64_t occlusion_reports() { return g_reports; }
 
 // the queries whose end report the GPU has written: their samples to the game (render thread; each frame and at
 // every begin)
@@ -76,12 +83,28 @@ void occlusion_poll() {
     }
 }
 
+// (diagnosis) what the renderer holds for a query
+void describe(uint32_t data, char* out, size_t size) {
+    size_t n = 0, same = 0;
+    int k = snprintf(out, size, "%zu open, %zu free", g_open.size(), g_free.size());
+    for (const Open& o : g_open) {
+        if (o.token.data != data) continue;
+        same++;
+        if (k > 0 && size_t(k) < size && same <= 3)
+            k += snprintf(out + k, size - k, "; gen %u ended %d abandoned %d reports %d/%d", o.token.generation,
+                          int(o.ended), int(o.abandoned), report(o.pair, 0)[1] != 0, report(o.pair, 1)[1] != 0);
+        n++;
+    }
+    if (!n && k > 0 && size_t(k) < size) snprintf(out + k, size - k, "; none for it");
+}
+
 void occlusion_init() {
     g_free.clear();
     for (uint32_t i = kPairs; i-- > 0;) g_free.push_back(i);
     occlusion::Backend b;
     b.begin = begin;
     b.end = end;
+    b.describe = describe;
     occlusion::set_backend(b);
     occlusion::set_supported(!(getenv("SCBL_NO_QUERIES") && *getenv("SCBL_NO_QUERIES") == '1'));
     LOG("[dk] occlusion queries: %u at a time", kPairs);
