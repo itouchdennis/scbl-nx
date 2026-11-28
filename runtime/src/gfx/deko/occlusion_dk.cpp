@@ -16,6 +16,7 @@ struct Open {
     occlusion::Token token;
     uint32_t pair;
     bool ended;
+    bool abandoned = false;  // (scbl-nx) never ended: freed once the GPU wrote its begin report
 };
 std::deque<Open> g_open;        // render thread
 std::vector<uint32_t> g_free;  // render thread
@@ -26,6 +27,11 @@ volatile uint64_t* report(uint32_t pair, uint32_t which) {
 DkGpuAddr report_gpu(uint32_t pair, uint32_t which) { return query_memory().gpu + kQuerySize + pair * 32 + which * 16; }
 
 void begin(const occlusion::Token& t) {
+    // (scbl-nx) one query is open at a time (occlusion::render_op): one begun before and not ended now never will be
+    // (the game began another, or polls it no more). Left in the list it held back every later result, which were
+    // taken in order: in Paladin every query then ran into the poll limit (~1 fps, 2026-11-28)
+    for (Open& o : g_open)
+        if (!o.ended) o.abandoned = o.ended = true;
     occlusion_poll();
     occlusion::add_pending(t);
     if (g_free.empty()) {  // (more open than the memory holds: counted as visible)
@@ -54,13 +60,19 @@ void end(const occlusion::Token& t) {
 // the queries whose end report the GPU has written: their samples to the game (render thread; each frame and at
 // every begin)
 void occlusion_poll() {
-    while (!g_open.empty()) {
-        Open& o = g_open.front();
-        if (!o.ended || !report(o.pair, 0)[1] || !report(o.pair, 1)[1]) break;  // (in order: the GPU writes in order)
-        const uint64_t samples = report(o.pair, 1)[0] - report(o.pair, 0)[0];
-        occlusion::add_result(o.token, samples);
+    // (scbl-nx) every query whose reports the GPU wrote, in any order (an abandoned one: its begin report, so the GPU
+    // writes nothing into its pair once it is reused)
+    for (auto it = g_open.begin(); it != g_open.end();) {
+        Open& o = *it;
+        const bool done = o.abandoned ? report(o.pair, 0)[1] != 0
+                                      : o.ended && report(o.pair, 0)[1] && report(o.pair, 1)[1];
+        if (!done) {
+            ++it;
+            continue;
+        }
+        if (!o.abandoned) occlusion::add_result(o.token, report(o.pair, 1)[0] - report(o.pair, 0)[0]);
         g_free.push_back(o.pair);
-        g_open.pop_front();
+        it = g_open.erase(it);
     }
 }
 
