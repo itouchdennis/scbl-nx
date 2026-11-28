@@ -645,7 +645,9 @@ static void render_thread_main() {
 // up its emulated core (threads.cpp core_release). Two threads of one core never run at once, so
 // the commands keep the order they were issued in. Threads of other cores append directly as before.
 namespace {
-constexpr size_t kStageWords = 1024;
+// (scbl-nx) 8192 (was 1024): Blacklist's uniform blocks are hundreds of words each, so a 1024-word block was handed
+// over (the queue's lock) every few calls; an idle render thread still gets a block at g_idlePublishWords
+constexpr size_t kStageWords = 8192;
 struct Staging {
     std::vector<uint32> words;
     int eligible = -1;  // -1: not decided yet
@@ -669,7 +671,14 @@ const bool g_coalesce = [] {
     return !(e && *e == '0');
 }();
 std::atomic<uint64_t> g_publishes{0}, g_wakes{0}, g_staged{0}, g_merged{0}, g_recorded{0};
-thread_local Staging t_stage;
+// (scbl-nx) a plain pointer: a thread_local with a constructor went through its init guard (pthread_once on the
+// Switch) at every GX2 call (~1.4% of Blacklist's rendering thread)
+thread_local Staging* t_stage_p = nullptr;
+__attribute__((noinline, cold)) Staging& make_stage() { return *(t_stage_p = new Staging()); }
+inline Staging& stage() {
+    Staging* s = t_stage_p;
+    return __builtin_expect(s != nullptr, 1) ? *s : make_stage();
+}
 bool staging_on() {
     static const bool on = [] {
         const char* e = getenv("WWHD_GX2_STAGING");
@@ -680,11 +689,15 @@ bool staging_on() {
 }  // namespace
 
 void publish_staged() {
-    Staging& s = t_stage;
+    if (!t_stage_p) return;  // (every guest thread gets here when it gives up its core: no buffer made for that)
+    Staging& s = *t_stage_p;
     if (s.words.empty()) return;
     {
         std::lock_guard<std::mutex> lk(g_q_mutex);
-        g_q_pending.insert(g_q_pending.end(), s.words.begin(), s.words.end());
+        // (scbl-nx) an empty queue takes the block itself (no copy under the lock; the queue's old vector, with
+        // its capacity, becomes the thread's buffer)
+        if (g_q_pending.empty()) g_q_pending.swap(s.words);
+        else g_q_pending.insert(g_q_pending.end(), s.words.begin(), s.words.end());
         g_publishes.fetch_add(1, std::memory_order_relaxed);
         g_staged.fetch_add(s.staged, std::memory_order_relaxed);
         g_merged.fetch_add(s.merged, std::memory_order_relaxed);
@@ -694,6 +707,7 @@ void publish_staged() {
         }
     }
     s.words.clear();
+    if (s.words.capacity() < kStageWords + 1024) s.words.reserve(kStageWords + 1024);
     s.last = SIZE_MAX;
     s.staged = s.merged = 0;
 }
@@ -744,7 +758,7 @@ static void start_render_thread() {
 }
 static void enqueue(Op op, const uint32* payload, uint32 n) {
     start_render_thread();
-    Staging& s = t_stage;
+    Staging& s = stage();
     if (s.eligible < 0) {
         s.eligible = staging_on() && threads::current_core() == 1;
         if (s.eligible) s.words.reserve(kStageWords + 1024);
@@ -1769,7 +1783,7 @@ HLE(gx2, GX2SwapScanBuffers) {
             const char* e = getenv("WWHD_GX2_STAGE_SWAPPER");
             return !(e && *e == '0');
         }();
-        Staging& st = t_stage;
+        Staging& st = stage();
         if (stageSwapper && st.eligible != 1 && staging_on()) {
             st.eligible = 1;
             st.words.reserve(kStageWords + 1024);
