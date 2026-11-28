@@ -2164,7 +2164,24 @@ HLE(gx2, GX2QueryGetOcclusionResult) {  // (query, u64* samples) -> whether the 
         // not there yet: a game that waits for it (Blacklist's IDirect3DQuery9::GetData spins, invalidating the
         // query memory each time) gets its recorded work sent to the GPU once, and gives the render thread time
         if (first) emit_host(OP_FLUSH, {});
+        static const bool stats = getenv("WWHD_SYNC_STATS") != nullptr;
+        const auto t0 = std::chrono::steady_clock::now();
         std::this_thread::sleep_for(std::chrono::microseconds(100));
+        if (stats) {  // (diagnosis) the game's time spent waiting for query results
+            static uint64_t misses = 0, firsts = 0, ns = 0;
+            static auto since = t0;
+            const auto t1 = std::chrono::steady_clock::now();
+            misses++;
+            firsts += first;
+            ns += uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count());
+            if (t1 - since > std::chrono::seconds(5)) {
+                const double secs = std::chrono::duration<double>(t1 - since).count();
+                LOG("[gx2] occlusion results not ready: %.0f polls/s on %.1f queries/s, waiting %.0f ms/s", misses / secs,
+                    firsts / secs, ns / 1e6 / secs);
+                misses = firsts = ns = 0;
+                since = t1;
+            }
+        }
         ret(c, 0);
         return;
     }
