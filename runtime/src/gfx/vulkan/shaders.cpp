@@ -673,6 +673,12 @@ bool decompile(Shader& shader, const uint32_t* regs, bool vertex, LatteFetchShad
     shader.descriptorRanks = make_descriptor_rank_plan(shader.mapping, *shader.dec);
     shader.uniforms = output.uniformOffsetsVK;
     shader.glsl = shader.dec->strBuf_shaderSource->c_str();
+    // (scbl-nx) SCBL_DUMP_SHADERS=<dir>: every translation's GLSL as <dir>/<vs|ps>_<guest address>.glsl (diagnosis)
+    if (static const char* dumpDir = getenv("SCBL_DUMP_SHADERS"); dumpDir && *dumpDir) {
+        char path[512];
+        snprintf(path, sizeof path, "%s/%s_%08X.glsl", dumpDir, vertex ? "vs" : "ps", address);
+        if (FILE* f = fopen(path, "w")) { fputs(shader.glsl.c_str(), f); fclose(f); }
+    }
     if (options.areaSampledTextures && ::gfx::area_sample::rewrite(shader.glsl, fixes, false) <= 0)
         fprintf(stderr, "[vulkan] pixel shader %08X: upscaling fix not applied\n", address);
     shader.gatherUnits = vertex ? 0 : ::gfx::area_sample::gathered_units(shader.glsl, false);
