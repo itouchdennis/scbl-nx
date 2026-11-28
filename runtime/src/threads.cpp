@@ -994,6 +994,25 @@ static void start_host_thread(HostThread* ht) {
 #endif
     const int rc = pthread_create(&ht->pt, &attr, thread_main, ht);
     pthread_attr_destroy(&attr);
+#ifdef __SWITCH__
+    {  // (scbl-nx, diagnosis) the process's threads against its limit: Blacklist failed at its 78th guest thread
+        static Handle limit = INVALID_HANDLE;
+        if (limit == INVALID_HANDLE) {
+            u64 h = 0;
+            if (R_SUCCEEDED(svcGetInfo(&h, InfoType_ResourceLimit, INVALID_HANDLE, 0))) limit = Handle(h);
+        }
+        s64 cur = -1, max = -1;
+        if (limit != INVALID_HANDLE) {
+            svcGetResourceLimitCurrentValue(&cur, limit, LimitableResource_Threads);
+            svcGetResourceLimitLimitValue(&max, limit, LimitableResource_Threads);
+        }
+        static uint32_t started = 0;
+        started++;
+        if (rc || started % 10 == 0)
+            LOG("[thread] host threads %lld of %lld (guest threads started %u)%s", (long long)cur, (long long)max, started,
+                rc ? ": creating one failed" : "");
+    }
+#endif
     // (this fork) a failed create left ht->pt unset: run_main's join then read a null thread (a data abort at start)
     if (rc) fatal("cannot create guest thread (error=%d: %s)", rc, strerror(rc));
     // (scbl-nx) only the main thread is joined (run_main): every other one is detached, so an exited guest thread's
