@@ -114,6 +114,7 @@ struct HostThread {
     uint32_t exit_value = 0;
     uint32_t entry = 0, argc = 0, argv = 0;
     uint32_t core = 1;  // emulated core this thread is bound to (for OSGetCoreId)
+    int moved_core = -1;  // (scbl-nx) SCBL_THREAD_CORES: the core this thread keeps whatever affinity the game sets
 #ifdef _WIN32
     HANDLE pt = nullptr;
 #else
@@ -1028,6 +1029,7 @@ static HostThread* create_thread(uint32_t t, uint32_t entry, uint32_t argc, uint
     init_cpu(ht->cpu, stack_top);
     ht->cpu.thread = ht;
     ht->core = core_from_affinity(attr, t_self ? t_self->core : 1);
+    ht->moved_core = -1;
     ht->cpu.core = ht->core;
     ht->prio = prio;
     // Publish normal construction before insertion. Service initialization
@@ -1210,16 +1212,14 @@ HLE(coreinit, OSSetThreadName) {
     if (core < 0) return;
     if (HostThread* ht = host_thread(arg(c, 0)); ht && ht->core != uint32_t(core)) {
         LOG("[thread] \"%s\" moved from core %u to core %d (SCBL_THREAD_CORES)", name.c_str(), ht->core, core);
-        ht->core = ht->cpu.core = uint32_t(core);  // (its emulated core: applies at its next schedule)
-#ifdef __SWITCH__
-        if (ht->nx != INVALID_HANDLE && host::core_layout_on())
-            svcSetThreadCoreMask(ht->nx, core % 3 == 1 ? 1 : core % 3, core % 3 == 1 ? 0x2 : 0x5);
-#endif
+        ht->core = uint32_t(core);  // (its emulated core: applies at its next schedule, which places the host thread)
     }
+    if (HostThread* ht = host_thread(arg(c, 0))) ht->moved_core = core;
 }
 HLE(coreinit, OSSetThreadAffinity) {
     st32(arg(c, 0) + osthread::kAffinity, arg(c, 1));
-    if (HostThread* ht = host_thread(arg(c, 0))) ht->core = core_from_affinity(arg(c, 1), ht->core);  // applies at next schedule
+    if (HostThread* ht = host_thread(arg(c, 0)))  // applies at next schedule
+        ht->core = ht->moved_core >= 0 ? uint32_t(ht->moved_core) : core_from_affinity(arg(c, 1), ht->core);
     ret(c, 1);
 }
 HLE(coreinit, OSGetThreadPriority) { ret(c, ld32(arg(c, 0) + osthread::kBasePrio)); }
