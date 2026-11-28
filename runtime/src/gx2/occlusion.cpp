@@ -18,6 +18,9 @@ struct Query {
     uint64_t samples = 0;
     uint32_t polls = 0;    // polls while not ready (a stalled query gives up, below)
     std::chrono::steady_clock::time_point firstMiss{};
+    // (scbl-nx) the last result this query had, and whether this generation was answered before its own came
+    uint64_t last = 0x10000;
+    bool hasLast = false, answered = false;
 };
 std::mutex g_mutex;
 std::unordered_map<uint32_t, Query> g_queries;
@@ -27,15 +30,18 @@ Backend g_backend;
 std::atomic<uint64_t> g_ops[4];  // (diagnosis) begins, ends, ends of another query, ends of a stale generation
 
 // (diagnosis) every 2000 finished queries: how many saw no sample at all
-uint64_t g_done = 0, g_zero = 0, g_timedOut = 0;
+uint64_t g_done = 0, g_zero = 0, g_timedOut = 0, g_stale = 0;
 void finish_if_done(Query& q) {
     if (!q.ended || q.pending || q.ready) return;
     q.ready = true;
+    q.last = q.samples;
+    q.hasLast = true;
     g_done++;
     g_zero += q.samples == 0;
     if (g_done % 2000 == 0) {
-        LOG("[gx2] occlusion queries: %llu done, %llu with 0 samples (%.0f%%), %llu timed out", (unsigned long long)g_done,
-            (unsigned long long)g_zero, 100.0 * double(g_zero) / double(g_done), (unsigned long long)g_timedOut);
+        LOG("[gx2] occlusion queries: %llu done, %llu with 0 samples (%.0f%%), %llu timed out, %llu answered with the last "
+            "result", (unsigned long long)g_done, (unsigned long long)g_zero, 100.0 * double(g_zero) / double(g_done),
+            (unsigned long long)g_timedOut, (unsigned long long)g_stale);
     }
 }
 
@@ -54,6 +60,7 @@ uint32_t guest_begin(uint32_t data) {
     q.ready = false;
     q.samples = 0;
     q.polls = 0;
+    q.answered = false;
     return q.generation;
 }
 
@@ -63,6 +70,22 @@ bool guest_result(uint32_t data, uint64_t& samples, bool* first_miss) {
     if (it == g_queries.end()) { samples = 0; return true; }  // never begun
     Query& q = it->second;
     if (!q.ready) {
+        if (q.answered) {  // (scbl-nx) answered already: the same answer until its own result comes
+            samples = q.last;
+            return true;
+        }
+        // (scbl-nx) not there yet: the query's last result at once (WWHD_QUERY_STALE=0: wait as before). Blacklist
+        // waits for its queries right after it sent them; on the Switch their results came too late, ~70 ms a frame
+        // of nothing (Paladin, 2026-11-28). A light's corona or flare follows its occlusion a frame or so later.
+        static const bool stale = !(getenv("WWHD_QUERY_STALE") && *getenv("WWHD_QUERY_STALE") == '0');
+        if (stale && q.hasLast) {
+            if (first_miss) *first_miss = q.polls == 0;
+            q.polls++;
+            q.answered = true;
+            g_stale++;
+            samples = q.last;
+            return true;
+        }
         // a query whose draws never come back (a renderer path without queries, a lost submission) must not stall a
         // game that waits for it: after many polls it counts as visible
         if (first_miss) *first_miss = q.polls == 0;
@@ -86,9 +109,12 @@ bool guest_result(uint32_t data, uint64_t& samples, bool* first_miss) {
                 (unsigned long long)g_ops[0].load(), (unsigned long long)g_ops[1].load(), (unsigned long long)g_ops[2].load(),
                 (unsigned long long)g_ops[3].load(), d);
         }
-        q.ready = true;
-        q.samples = 0x10000;
+        // (scbl-nx) answered as visible, but not done: its own result, when it comes, is the next one's last result
+        q.answered = true;
+        q.last = q.hasLast ? q.last : 0x10000;
         g_timedOut++;
+        samples = 0x10000;
+        return true;
     }
     samples = q.samples;
     return true;
