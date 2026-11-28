@@ -1490,6 +1490,8 @@ bool same_2d_class(const Surface* a, const Surface* b) {
 void blit(Surface* src, uint32_t srcLevel, uint32_t srcLayer, uint32_t sw, uint32_t sh, Surface* dst, uint32_t dstLevel,
           uint32_t dstLayer, uint32_t dw, uint32_t dh) {
     if (!src || !dst || !src->img.valid || !dst->img.valid) return;
+    gpu_pass_mark("blit", nullptr, dst);  // (scbl-nx, diagnosis) its own entry in the GPU pass timing
+    struct After { ~After() { gpu_pass_mark("after a blit", nullptr, nullptr); } } after;
     // guest sizes -> image pixels (scaled surfaces have one level)
     sw = scaled_size(sw, src->scale);
     sh = scaled_size(sh, src->scale);

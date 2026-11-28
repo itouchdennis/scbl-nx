@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "dk.h"
+#include "dk_draw.h"
 #include "runtime.h"
 #include "gx2/occlusion.h"
 
@@ -46,7 +47,9 @@ void begin(const occlusion::Token& t) {
     g_free.pop_back();
     report(pair, 0)[1] = 0;
     report(pair, 1)[1] = 0;
+    gpu_pass_mark("query begin", nullptr, nullptr);  // (scbl-nx, diagnosis)
     dkCmdBufReportCounter(R.cmd, DkCounter_SamplesPassed, report_gpu(pair, 0));
+    gpu_pass_mark("after a query begin", nullptr, nullptr);
     g_reports++;
     g_open.push_back({t, pair, false});
 }
@@ -55,7 +58,9 @@ void end(const occlusion::Token& t) {
     begin_commands();
     for (Open& o : g_open)
         if (!o.ended && o.token.data == t.data && o.token.generation == t.generation) {
+            gpu_pass_mark("query end", nullptr, nullptr);  // (scbl-nx, diagnosis)
             dkCmdBufReportCounter(R.cmd, DkCounter_SamplesPassed, report_gpu(o.pair, 1));
+            gpu_pass_mark("after a query end", nullptr, nullptr);
             g_reports++;
             o.ended = true;
             return;

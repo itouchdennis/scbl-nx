@@ -912,7 +912,7 @@ struct GpuPasses {
                  (unsigned long long)frames,
                  incomplete ? (", " + std::to_string(incomplete) + " incomplete skipped").c_str() : "");
         std::string out = head;
-        for (size_t i = 0; i < v.size() && i < 10; i++) {
+        for (size_t i = 0; i < v.size() && i < 16; i++) {
             char item[160];
             snprintf(item, sizeof item, " %s%s %.1f ms (%.0f draws)", i ? ";" : "", v[i].second.c_str(), v[i].first,
                      double(totals[v[i].second].draws) / double(frames));

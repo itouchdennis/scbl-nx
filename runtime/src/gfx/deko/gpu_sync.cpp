@@ -7,6 +7,7 @@
 #include <cstring>
 
 #include "dk_surfaces.h"
+#include "dk_draw.h"
 #include "runtime.h"
 
 namespace gfxdk {
@@ -120,7 +121,10 @@ void sync_barrier(DkBarrier mode, uint32_t invalidate, SyncWhy why) {
         dkCmdBufTiledCacheOp(R.cmd, DkTiledCacheOp_Flush);
         g_count.tiledFlushes++;
     }
+    // (scbl-nx, diagnosis) in the GPU pass timing a Full barrier has its own entry (it waits for everything before it)
+    if (mode == DkBarrier_Full) gpu_pass_mark("full barrier", nullptr, nullptr);
     dkCmdBufBarrier(R.cmd, mode, invalidate);
+    if (mode == DkBarrier_Full) gpu_pass_mark("after a full barrier", nullptr, nullptr);
     g_count.barriers[size_t(why)]++;
     if (mode >= DkBarrier_Fragments && (invalidate & DkInvalidateFlags_Image)) g_epoch++;
     if (mode == DkBarrier_Full) g_fullEpoch = g_epoch;
