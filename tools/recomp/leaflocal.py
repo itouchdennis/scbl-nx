@@ -153,7 +153,7 @@ _C_USE = re.compile(r"\b(\w+)\(c\b")
 _NL_ALLOWED = {"cr_set_s", "cr_set_u", "cr_set_f", "cr_set_s_m", "cr_set_u_m", "cr_set_f_m", "cr0_rc", "cr0_rc_m",
                "psq_load_l", "psq_store_l", "ppc_mfcr", "ppc_mtcrf", "ppc_fctiw", "ppc_lwarx", "ppc_stwcx",
                "ppc_mfxer", "ppc_mtxer", "ppc_cr_read", "PPC_ICALL", "ppc_dispatch", "ppc_trap", "ppc_unimplemented",
-               "PPC_SET_LR"}
+               "PPC_SET_LR", "PPC_IJUMP"}
 
 
 _ASSIGN_R = re.compile(r"\br(\d+)\s*(?:=(?!=)|\|=)|&r(\d+)\b")
