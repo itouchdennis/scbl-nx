@@ -1183,12 +1183,13 @@ HLE(coreinit, OSSleepTicks) {
 }
 // (scbl-nx) threads moved to another emulated core by name, when the game names them: Blacklist runs its main
 // thread, Particles and AnimThread2 on core 1, which was full (97%) while core 2 had room (~40%; console,
-// 2026-11-28). SCBL_THREAD_CORES="name=core,name=core" (0: none; unset: the list below)
+// 2026-11-28). SCBL_THREAD_CORES="name=core,name=core" (0 or unset: none). Moving Particles and AnimThread2 to
+// core 2 measured slower (core 2 then 79% busy, Particles waiting for it; the main thread waits for the render thread)
 static int moved_core(const std::string& name) {
     static const std::vector<std::pair<std::string, int>> list = [] {
         std::vector<std::pair<std::string, int>> l;
         const char* e = getenv("SCBL_THREAD_CORES");
-        std::string spec = e ? e : "Blacklist::Particles=2,Blacklist::AnimThread2=2";
+        std::string spec = e ? e : "0";  // (moving Particles and AnimThread2 to core 2 was slower on the console)
         if (spec == "0") return l;
         size_t pos = 0;
         while (pos < spec.size()) {
