@@ -1761,6 +1761,20 @@ HLE(gx2, GX2DrawDone) {
 }
 namespace dtrace { void on_swap(uint64_t swap, uint64_t steps); }
 HLE(gx2, GX2SwapScanBuffers) {
+    // (scbl-nx) the thread that presents issues nearly every GX2 call: it stages them as the threads of emulated
+    // core 1 do (Blacklist's UE3 rendering thread runs on core 0; each of its calls took the queue's lock, contended
+    // by the render thread: ~25% of the thread on the console, profile 2026-11-28). WWHD_GX2_STAGE_SWAPPER=0: off
+    {
+        static const bool stageSwapper = [] {
+            const char* e = getenv("WWHD_GX2_STAGE_SWAPPER");
+            return !(e && *e == '0');
+        }();
+        Staging& st = t_stage;
+        if (stageSwapper && st.eligible != 1 && staging_on()) {
+            st.eligible = 1;
+            st.words.reserve(kStageWords + 1024);
+        }
+    }
     {  // (scbl-nx) which of the game's threads makes the frames (UE3's rendering thread, not its game thread)
         static uint32_t logged = 0;
         if (threads::current_thread() != logged) {

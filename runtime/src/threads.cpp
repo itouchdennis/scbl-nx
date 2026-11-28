@@ -459,7 +459,12 @@ void report_sched() {
         }
 #endif
         char buf[192];
-        snprintf(buf, sizeof buf, " [%s c%u p%d run %.0f%% cpu %.0f%% wait %.0f%%]", name.empty() ? "main" : name.c_str(), t->core,
+        if (name.empty()) {  // (scbl-nx) Blacklist leaves most threads unnamed: their OSThread address tells them apart
+            char a[16];
+            snprintf(a, sizeof a, "%08X", g);
+            name = a;
+        }
+        snprintf(buf, sizeof buf, " [%s c%u p%d run %.0f%% cpu %.0f%% wait %.0f%%]", name.c_str(), t->core,
                  t->prio, 100.0 * h / span, cpu, 100.0 * w / span);
         out += buf;
     }
@@ -887,10 +892,12 @@ static void* thread_main(void* p) {
         if (ht->prio > 8) LOG("[thread] \"%s\" runs above the render thread (WWHD_BOOST_THREADS)", name.c_str());
     }
 #endif
+    bool registeredAsGame = false;
     {
         // the game's main thread (the first, unnamed one) builds every frame's GX2 commands
         static std::atomic<bool> hinted{false};
         if (name.empty() && !hinted.exchange(true)) {
+            registeredAsGame = true;
             perf_hint::add_current_thread();
             thread_sampler::add_current_thread("game");
 #ifdef __SWITCH__
@@ -903,6 +910,12 @@ static void* thread_main(void* p) {
     if (boosted_thread(name)) {
         thread_sampler::add_current_thread(name.c_str());
         thread_sampler::set_guest_stack(&ht->cpu.r[1]);
+    } else if (static const bool all = getenv("SCBL_PROFILE") != nullptr; all && !registeredAsGame) {
+        // (scbl-nx) every other guest thread too, tagged by its name or its OSThread address
+        char tag[16];
+        if (name.empty()) snprintf(tag, sizeof tag, "%08X", ht->guest);
+        else snprintf(tag, sizeof tag, "%s", name.c_str());
+        thread_sampler::add_guest_thread(tag, &ht->cpu.r[1]);
     }
 #endif
 #ifdef __APPLE__

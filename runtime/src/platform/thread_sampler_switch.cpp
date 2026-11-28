@@ -31,7 +31,7 @@ namespace render { uint64_t frame_count(); }
 
 namespace thread_sampler {
 namespace {
-constexpr int kMaxThreads = 8;
+constexpr int kMaxThreads = 80;  // (scbl-nx: every guest thread with SCBL_PROFILE)
 constexpr int kMaxFrames = 64;    // host frames (up to kMaxHost), then guest return addresses
 constexpr int kMaxHost = 32;
 constexpr uint64_t kGuestTag = 1ull << 63;  // a guest return address in a sample: kGuestTag | address
@@ -115,8 +115,9 @@ bool sample_thread(int i, Sample& s, uint64_t& pausedNs, uint64_t& worstNs, uint
     s.count = 0;
     const Handle h = g_targets[i].handle;
     const uint64_t t0 = armGetSystemTick();
-    if (R_FAILED(svcSetThreadActivity(h, ThreadActivity_Paused))) {
+    if (const Result ar = svcSetThreadActivity(h, ThreadActivity_Paused); R_FAILED(ar)) {
         failed++;
+        lastError = ar;
         return false;
     }
     ThreadContext c;
@@ -191,11 +192,18 @@ void sampler_main(void*) {
     const uint64_t start = armGetSystemTick();
     uint64_t lastFlush = start;
     Result lastError = 0;
+    // (scbl-nx) every guest thread (SCBL_PROFILE): a round every 5 ms keeps the file and the pauses small
+    const uint64_t intervalNs = n > 8 ? 5'000'000 : 1'000'000;
+    std::vector<uint64_t> failedBy(n, 0);
     for (;;) {
-        svcSleepThread(1'000'000);
+        svcSleepThread(intervalNs);
         for (int i = 0; i < n; i++) {
             Sample s{};
-            if (!sample_thread(i, s, pausedNs, worstNs, failed, lastError)) continue;
+            const uint64_t f0 = failed;
+            if (!sample_thread(i, s, pausedNs, worstNs, failed, lastError)) {
+                failedBy[i] += failed - f0;
+                continue;
+            }
             samples++;
             batch.push_back(s);
         }
@@ -218,6 +226,8 @@ void sampler_main(void*) {
              (unsigned long long)samples, (unsigned long long)failed, unsigned(lastError),
              samples ? double(pausedNs) / 1e3 / double(samples + failed) : 0.0, double(worstNs) / 1e3);
     LOG("[profile] %s", b);
+    for (int i = 0; i < n; i++)
+        if (failedBy[i]) LOG("[profile]   %s: %llu failed", g_targets[i].tag, (unsigned long long)failedBy[i]);
     set_status(b);
     g_running = false;
 }
@@ -398,6 +408,17 @@ void add_current_thread(const char* tag) {
     if (i >= kMaxThreads) return;
     g_targets[i].handle = threadGetCurHandle();
     g_targets[i].guestR1 = nullptr;
+    snprintf(g_targets[i].tag, sizeof g_targets[i].tag, "%s", tag);
+    g_count.store(i + 1);
+}
+
+void add_guest_thread(const char* tag, const uint32_t* r1) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    if (g_running.load()) return;  // (the sampler reads the list it saw at its start)
+    const int i = g_count.load();
+    if (i >= kMaxThreads) return;
+    g_targets[i].handle = threadGetCurHandle();
+    g_targets[i].guestR1 = r1;
     snprintf(g_targets[i].tag, sizeof g_targets[i].tag, "%s", tag);
     g_count.store(i + 1);
 }
