@@ -961,6 +961,12 @@ static void* thread_main(void* p) {
         ht->exited.store(true, std::memory_order_release);
     }
     ht->cv.notify_all();
+#ifdef __SWITCH__
+    {  // (scbl-nx) detached: its handle closes with it ([sched] would read another thread's ticks)
+        std::lock_guard<std::mutex> lk(g_threads_mutex);
+        ht->nx = INVALID_HANDLE;
+    }
+#endif
     TRACE("[thread] %s exited with %08X", name.c_str(), rv);
     return nullptr;
 }
@@ -990,6 +996,10 @@ static void start_host_thread(HostThread* ht) {
     pthread_attr_destroy(&attr);
     // (this fork) a failed create left ht->pt unset: run_main's join then read a null thread (a data abort at start)
     if (rc) fatal("cannot create guest thread (error=%d: %s)", rc, strerror(rc));
+    // (scbl-nx) only the main thread is joined (run_main): every other one is detached, so an exited guest thread's
+    // host thread, its stack (2-16 MiB on the Switch) and its handle are freed. Blacklist ends and makes threads at
+    // each load: kept, they used up the console's threads and the game ended making one ("Not enough space")
+    if (!ht->is_main) pthread_detach(ht->pt);
 #endif
 }
 

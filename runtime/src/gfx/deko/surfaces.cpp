@@ -271,6 +271,39 @@ void decode_level(Surface* s, uint32_t level, uint8_t* dst) {
             return;
         }
     }
+    // (scbl-nx) linear surfaces row by row: each row is contiguous in guest memory (Blacklist's Bink videos, the
+    // loading screens' among them: three planes a frame went element by element, ~50 ms a frame on the render
+    // thread). Checked against the address function at the corners of every slice first.
+    if (linear && bpp % 8 == 0) {
+        auto lin = [&](uint32_t x, uint32_t y, uint32_t z) {
+            return LatteAddrLib::ComputeSurfaceAddrFromCoordLinear(x, y, z, 0, bpp, pitch, height, lg.slices);
+        };
+        auto mine = [&](uint32_t x, uint32_t y, uint32_t z) {
+            return uint32_t(((size_t(z) * height + y) * pitch + x) * bpb);
+        };
+        bool good = lg.bw && lg.bh;
+        for (uint32_t z = 0; z < lg.slices && good; z++) {
+            const uint32_t xs[] = {0, lg.bw - 1, lg.bw / 2}, ys[] = {0, lg.bh - 1, lg.bh / 2};
+            for (uint32_t y : ys)
+                for (uint32_t x : xs) good = good && lin(x, y, z) == mine(x, y, z);
+        }
+        if (good) {
+            g_fastLevels++;
+            for (uint32_t z = 0; z < lg.slices; z++)
+                for (uint32_t y = 0; y < lg.bh; y++) {
+                    const uint8_t* in = src + mine(0, y, z);
+                    uint8_t* out = dst + (size_t(z) * lg.bh + y) * lg.rowBytes;
+                    if (f.convert == Convert::NONE) memcpy(out, in, lg.rowBytes);
+                    else {
+                        convert_row(f.convert, in, converted.data(), lg.bw);
+                        memcpy(out, converted.data(), lg.rowBytes);
+                    }
+                }
+            return;
+        }
+        static int logged = 0;
+        if (logged++ < 5) LOG("[dk] linear rows: address mismatch for %ux%u (pitch %u, %u bpp): element by element", lg.bw, lg.bh, pitch, bpp);
+    }
     g_slowLevels++;
     for (uint32_t z = 0; z < lg.slices; z++) {
         LatteAddrLib::CachedSurfaceAddrInfo ci;
