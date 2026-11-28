@@ -200,6 +200,10 @@ inline bool cpu_read_surface(const Surface* s) {
 }
 void queue_guest_writeback(Surface* s);
 void guest_writeback();
+// (scbl-nx) GX2Flush: the pending CPU-read surfaces copied out behind the flushed work, a fence instead of a GPU wait;
+// the next guest_writeback / guest_writeback_finish (GX2DrawDone, GX2WaitTimeStamp) waits for that fence only
+void guest_writeback_async();
+void guest_writeback_finish();
 inline void mark_gpu_written(Surface* s) {
     if (!s->gpuWritten) {
         s->gpuWritten = true;

@@ -1736,15 +1736,64 @@ void queue_guest_writeback(Surface* s) {
     g_writebacks.push_back(s);
 }
 
-void guest_writeback() {
+// (scbl-nx) a writeback started at GX2Flush and not yet copied to guest memory: its copies run on the GPU after the
+// work flushed before them, a fence says when (guest_writeback_async / guest_writeback_finish)
+namespace {
+struct WritebackItem {
+    Surface *s, *src;
+    uint32_t offset;
+};
+struct WritebackInFlight {
+    bool on = false;
+    DkFence fence{};
+    std::vector<WritebackItem> items;
+    uint32_t total = 0;
+    uint64_t t0 = 0;
+} g_wbFlight;
+void writeback_to_guest(const std::vector<WritebackItem>& items, uint32_t total, uint64_t t0) {
+    dkMemBlockFlushCpuCache(g_wbMem.mem, 0, total);  // the CPU's view of the block: what the GPU wrote
+    const uint8_t* cpu = static_cast<const uint8_t*>(dkMemBlockGetCpuAddr(g_wbMem.mem));
+    for (const WritebackItem& it : items) {
+        // linear guest layout: row y at y * pitch texels
+        const Surface* s = it.s;
+        const uint32_t bpb = s->fmt.bytesPerBlock, pitch = std::max(s->pitch, s->width);
+        const size_t rowBytes = size_t(s->width) * bpb;
+        for (uint32_t y = 0; y < s->height; y++)
+            memcpy(mem::ptr(s->addr + uint32_t(size_t(y) * pitch * bpb)), cpu + it.offset + y * rowBytes, rowBytes);
+        static int logged = 0;
+        if (logged++ < 20)
+            LOG("[dk] %s written back to guest memory for the CPU (%.2f ms with the GPU wait)%s", describe(s).c_str(),
+                double(now_ns() - t0) / 1e6, logged == 20 ? " (no more of these lines)" : "");
+    }
+}
+}  // namespace
+
+// the writeback started at the last GX2Flush: wait for its copies (only them, not the work recorded after them)
+void guest_writeback_finish() {
+    if (!g_wbFlight.on) return;
+    g_wbFlight.on = false;
+    {
+        Stage stage("deko3d: CPU-read surfaces' writeback (fence)");
+        dkFenceWait(&g_wbFlight.fence, -1);
+    }
+    if (dkQueueIsInErrorState(R.queue)) return;
+    writeback_to_guest(g_wbFlight.items, g_wbFlight.total, g_wbFlight.t0);
+}
+
+static void guest_writeback_impl(bool async);
+void guest_writeback() { guest_writeback_impl(false); }
+// at GX2Flush: the CPU-read surfaces written so far are copied out behind the flushed work, without waiting
+void guest_writeback_async() {
+    static const bool off = getenv("SCBL_DK_SYNC_WRITEBACK") && *getenv("SCBL_DK_SYNC_WRITEBACK") == '1';
+    if (!off) guest_writeback_impl(true);
+}
+static void guest_writeback_impl(bool async) {
     if (g_writebacks.empty()) return;
+    guest_writeback_finish();  // (one writeback block: the one in flight is read first)
     std::vector<Surface*> list;
     list.swap(g_writebacks);
     begin_commands();
-    struct Item {
-        Surface *s, *src;
-        uint32_t offset;
-    };
+    using Item = WritebackItem;
     std::vector<Item> items;
     uint32_t total = 0;
     for (Surface* s : list) {
@@ -1799,26 +1848,21 @@ void guest_writeback() {
         Stage stage("deko3d: CPU-read surfaces' writeback");
         stream_copies_finish();  // (issue #145) the copy thread's bytes before the GPU can read them
         dkQueueSubmitCommands(R.queue, dkCmdBufFinishList(cmd));
+        if (async) {
+            dkQueueSignalFence(R.queue, &g_wbFlight.fence, true);
+            g_wbFlight.on = true;
+            g_wbFlight.items = std::move(items);
+            g_wbFlight.total = total;
+            g_wbFlight.t0 = t0;
+            return;
+        }
         dkQueueWaitIdle(R.queue);
     }
     if (dkQueueIsInErrorState(R.queue)) {
         LOG("[dk] the deko3d queue went into an error state during the CPU-read surfaces' writeback");
         return;
     }
-    dkMemBlockFlushCpuCache(g_wbMem.mem, 0, total);  // the CPU's view of the block: what the GPU wrote
-    const uint8_t* cpu = static_cast<const uint8_t*>(dkMemBlockGetCpuAddr(g_wbMem.mem));
-    for (const Item& it : items) {
-        // linear guest layout: row y at y * pitch texels
-        const Surface* s = it.s;
-        const uint32_t bpb = s->fmt.bytesPerBlock, pitch = std::max(s->pitch, s->width);
-        const size_t rowBytes = size_t(s->width) * bpb;
-        for (uint32_t y = 0; y < s->height; y++)
-            memcpy(mem::ptr(s->addr + uint32_t(size_t(y) * pitch * bpb)), cpu + it.offset + y * rowBytes, rowBytes);
-        static int logged = 0;
-        if (logged++ < 20)
-            LOG("[dk] %s written back to guest memory for the CPU (%.2f ms with the GPU wait)%s", describe(s).c_str(),
-                double(now_ns() - t0) / 1e6, logged == 20 ? " (no more of these lines)" : "");
-    }
+    writeback_to_guest(items, total, t0);
 }
 
 // ---------------------------------------------------------------- clears

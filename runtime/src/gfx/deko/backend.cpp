@@ -1867,7 +1867,10 @@ const Backend& deko3d_backend() {
         // waited for only when it wrote a surface the CPU reads (guest_writeback, dk_surfaces.h)
         b.guest_flush = [] {
             R.counts.flushes++;
-            guarded("flush", [] { gfxdk::submit_commands("GX2Flush"); });
+            guarded("flush", [] {
+                gfxdk::guest_writeback_async();  // (scbl-nx) results the CPU reads after its fence: copied out now
+                gfxdk::submit_commands("GX2Flush");
+            });
             gfxdk::occlusion_poll();
         };
         b.wait_idle = [] {
@@ -1875,7 +1878,8 @@ const Backend& deko3d_backend() {
             R.streamGen++;  // guest data the game changes after GX2DrawDone is uploaded again
             gfxdk::note_wait_idle();
             guarded("wait", [] {
-                gfxdk::guest_writeback();  // the CPU-read surfaces the GPU wrote (rare: then the GPU is waited for)
+                gfxdk::guest_writeback_finish();  // (scbl-nx) the copies started at the last GX2Flush: their fence only
+                gfxdk::guest_writeback();  // the CPU-read surfaces the GPU wrote since (then the GPU is waited for)
                 gfxdk::submit_commands("GX2DrawDone");
             });
         };
