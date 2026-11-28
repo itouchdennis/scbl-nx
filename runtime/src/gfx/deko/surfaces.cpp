@@ -1640,6 +1640,10 @@ Surface* mip_chain(Surface* s, const uint32_t* texWords, const uint32_t* sampler
     uint32_t lo = std::min(uint32_t(std::min(minLod, maxLod)), mips - 1);
     const uint32_t hi = std::min(uint32_t(std::ceil(std::max(minLod, maxLod))), mips - 1);
     while (lo > 0 && !levels[lo]) lo--;  // a halved level needs the ones below it
+    // (scbl-nx) one level only (the sampler's LOD clamped to it: a pyramid or bloom chain built a level at a time,
+    // each pass reading the one before): that level's own surface, no copy. Each copy is a transfer between two
+    // full GPU barriers; Blacklist's two depth pyramids made ~70 of them a frame
+    if (lo == hi && (lo == 0 || levels[lo])) return lo == 0 ? s : levels[lo];
     // the draw renders into a level it can read: the one-level surface, as before the chains
     for (uint32_t l = lo; l <= hi; l++)
         for (size_t t = 0; levels[l] && t < numTargets; t++)
