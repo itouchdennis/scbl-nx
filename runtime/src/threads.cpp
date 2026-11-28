@@ -423,6 +423,14 @@ static const bool g_log_longwait = getenv("WWHD_LOG_LONGWAIT") != nullptr;
 static thread_local std::chrono::steady_clock::time_point t_block_start;
 
 namespace threads {
+// (scbl-nx) a thread's name for a report: an exited thread's OSThread may be freed memory whose name pointer is
+// anything (it crashed the [sched] report on the console, reading far outside guest memory)
+static std::string report_name(const HostThread* t) {
+    if (t->exited) return std::string();
+    const uint32_t a = ld32(t->guest + osthread::kName);
+    const bool ok = (a >= mem::kMem2Start && a + 64 <= mem::kMem2End) || (a >= mem::kMem1 && a + 64 <= mem::kMem1 + mem::kMem1Size);
+    return ok ? mem::read_cstr(a) : std::string();
+}
 // share of wall time each thread held / waited for its core since the last report
 void report_sched() {
     static auto last = std::chrono::steady_clock::now();
@@ -434,7 +442,7 @@ void report_sched() {
     for (auto& [g, t] : g_threads) {
         uint64_t h = t->held_ns.exchange(0), w = t->wait_ns.exchange(0);
         if (h < span * 0.02 && w < span * 0.02) continue;
-        std::string name = mem::read_cstr(ld32(t->guest + osthread::kName));
+        std::string name = report_name(t);
         // actual CPU time the host gave this thread (vs. time it held its emulated core)
         double cpu = 0;
 #ifdef __APPLE__
@@ -1396,6 +1404,66 @@ static void wake_timed_events() {
     }
 }
 
+// ---- (scbl-nx) event trace (runtime.h evtrace_start)
+namespace {
+struct EvRec {
+    uint64_t ns;
+    uint32_t thread, obj, lr;
+    char kind;
+};
+constexpr size_t kEvCap = 1u << 20;
+EvRec* g_ev = nullptr;
+std::atomic<size_t> g_evN{0};
+std::atomic<bool> g_evOn{false};
+std::atomic<bool> g_evBusy{false};
+double g_evSeconds = 0;
+uint64_t ev_now_ns() {
+    return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+void evtrace_writer() {
+    host::set_thread_name("event trace");
+    std::this_thread::sleep_for(std::chrono::duration<double>(g_evSeconds));
+    g_evOn.store(false);
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));  // (notes in flight)
+    const size_t n = std::min(g_evN.load(), kEvCap);
+    char path[64];
+    snprintf(path, sizeof path, "logs/events_%llu.txt", (unsigned long long)(ev_now_ns() / 1000000000ull));
+    if (FILE* f = fopen(path, "w")) {
+        fprintf(f, "# scbl event trace: ns kind thread object lr\n");
+        {
+            std::lock_guard<std::mutex> lk(g_threads_mutex);
+            for (auto& [g, t] : g_threads)
+                fprintf(f, "T %08X %u %d %s\n", g, t->core, t->prio, threads::report_name(t).c_str());
+        }
+        for (size_t i = 0; i < n; i++) {
+            const EvRec& r = g_ev[i];
+            fprintf(f, "%llu %c %08X %08X %08X\n", (unsigned long long)r.ns, r.kind, r.thread, r.obj, r.lr);
+        }
+        fclose(f);
+        LOG("[evtrace] %s: %zu records", path, n);
+    } else
+        LOG("[evtrace] cannot write %s", path);
+    g_evBusy.store(false);
+}
+}  // namespace
+namespace threads {
+void evtrace_start(double seconds) {
+    if (g_evBusy.exchange(true)) return;
+    if (!g_ev) g_ev = new EvRec[kEvCap];
+    g_evN.store(0);
+    g_evSeconds = seconds > 0 ? seconds : 3;
+    g_evOn.store(true);
+    LOG("[evtrace] tracing events for %.1f s", g_evSeconds);
+    host::start_thread(evtrace_writer, 256 << 10);
+}
+void evtrace_note(char kind, uint32_t obj, uint32_t lr) {
+    if (__builtin_expect(!g_evOn.load(std::memory_order_relaxed), 1)) return;
+    const size_t i = g_evN.fetch_add(1, std::memory_order_relaxed);
+    if (i >= kEvCap) return;
+    g_ev[i] = EvRec{ev_now_ns(), t_self ? t_self->guest : 0u, obj, lr, kind};
+}
+}  // namespace threads
+
 static bool event_wait(uint32_t addr, const std::chrono::steady_clock::time_point* deadline, const uint64_t* simulation_deadline = nullptr) {
     HEvent* ev = g_events.get(addr);
     HostThread* t = t_self;
@@ -1432,6 +1500,7 @@ HLE(coreinit, OSInitEvent) {
     st32(e, 0x65566E54);              // "eVnT"
 }
 HLE(coreinit, OSSignalEvent) {
+    threads::evtrace_note('S', arg(c, 0), c->lr);
     if (g_trace_msg) LOG("[evt] signal %08X lr=%08X thread=%08X", arg(c, 0), c->lr, threads::current_thread());
     HEvent* ev = g_events.get(arg(c, 0));
     bool wake;  // only when a thread waits (a condition-variable signal is a kernel call on the Switch)
@@ -1457,12 +1526,16 @@ HLE(coreinit, OSResetEvent) {
 }
 HLE(coreinit, OSWaitEvent) {
     if (g_trace_msg) LOG("[evt] wait %08X lr=%08X thread=%08X", arg(c, 0), c->lr, threads::current_thread());
+    threads::evtrace_note('W', arg(c, 0), c->lr);
     event_wait(arg(c, 0), nullptr);
+    threads::evtrace_note('w', arg(c, 0), c->lr);
 }
 HLE(coreinit, OSWaitEventWithTimeout) {
     auto deadline = std::chrono::steady_clock::now() + ticks_to_ns(arg64(c, 5));
     const auto simulation_deadline = timebase::simulation_now() + arg64(c, 5);
+    threads::evtrace_note('W', arg(c, 0), c->lr);
     ret(c, event_wait(arg(c, 0), &deadline, &simulation_deadline));
+    threads::evtrace_note('w', arg(c, 0), c->lr);
 }
 
 // OSMessageQueue: messages are 16 bytes
@@ -2644,6 +2717,7 @@ HLE(coreinit, OSGetDefaultThread) {
 }
 HLE(coreinit, OSGetStackPointer) { ret(c, c->r[1]); }
 HLE(coreinit, OSSignalEventAll) {
+    threads::evtrace_note('A', arg(c, 0), c->lr);
     HEvent* ev = g_events.get(arg(c, 0));
     {
         std::lock_guard<std::mutex> lk(ev->m);
@@ -2682,10 +2756,13 @@ HLE(coreinit, OSInitSemaphoreEx) {
 HLE(coreinit, OSWaitSemaphore) {
     uint32_t s = arg(c, 0);
     HSemaphore* sem = g_semaphores.get(s);
+    threads::evtrace_note('P', s, c->lr);
     std::unique_lock<std::mutex> lk(sem->m);
     park_wait(lk, sem->cv, [&] { return sem->count > 0; }, W_EVENT, s);
     int32_t prev = sem->count--;
     st32(s + 8, (uint32_t)sem->count);
+    lk.unlock();
+    threads::evtrace_note('p', s, c->lr);
     ret(c, (uint32_t)prev);
 }
 HLE(coreinit, OSTryWaitSemaphore) {
@@ -2698,6 +2775,7 @@ HLE(coreinit, OSTryWaitSemaphore) {
 }
 HLE(coreinit, OSSignalSemaphore) {
     uint32_t s = arg(c, 0);
+    threads::evtrace_note('V', s, c->lr);
     HSemaphore* sem = g_semaphores.get(s);
     int32_t prev;
     {

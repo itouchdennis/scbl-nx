@@ -1072,10 +1072,19 @@ struct EvictStats {
 
 // its image can go: guest memory holds everything in it, and no frame the GPU has not finished uses it (its memory
 // returns to the heap at once)
-bool evictable(const Surface* s, uint64_t minIdle) {
-    if (!s->img.valid || s->gpuWritten || s->renderTarget || s->scale != 1.0f || s->twin.valid || s->writebackPending)
-        return false;
+// (scbl-nx) render targets too, once unused for WWHD_DK_TARGET_IDLE_FRAMES (1800; under memory pressure 600; 0:
+// never): Blacklist leaves its render targets behind at each new place (867 MiB of them after the first mission, the
+// heap then full: the game ended at a cutscene, 2026-11-28). Their contents are the GPU's, not in guest memory: an
+// evicted one comes back with an image of undefined contents (no upload), which the game renders into before it
+// samples it (it was unused for that long).
+const uint64_t g_targetIdleFrames = env_frames("WWHD_DK_TARGET_IDLE_FRAMES", 1800);
+bool evictable(const Surface* s, uint64_t minIdle, bool pressure = false) {
+    if (!s->img.valid || s->scale != 1.0f || s->twin.valid || s->writebackPending) return false;
     if (s == S.tvSource || s == S.scanSrc) return false;
+    if (s->gpuWritten || s->renderTarget) {
+        if (!g_targetIdleFrames) return false;
+        minIdle = std::max<uint64_t>(minIdle, pressure ? std::min<uint64_t>(g_targetIdleFrames, 600) : g_targetIdleFrames);
+    }
     return frame_retired(s->useFrame) && R.frame + 1 - s->useFrame >= minIdle;
 }
 
@@ -1092,6 +1101,7 @@ size_t evict_surface(Surface* s) {
     s->dataSize = 0;
     s->contentHash = s->sparseHash = 0;
     g_evict.out++;
+    if (s->gpuWritten || s->renderTarget) R.zcullEpoch++;  // (zcull data of a depth image that is gone)
     R.surfaceEpoch++;  // lookups and views cached by the draws
     R.textureEpoch++;
     return bytes;
@@ -1147,7 +1157,7 @@ bool image_heap_pressure(uint32_t bytes, uint64_t minIdle) {
     if (!minIdle) minIdle = g_pressureFrames;
     std::vector<Surface*> c;
     for (Surface* s : S.list)
-        if (evictable(s, minIdle)) c.push_back(s);
+        if (evictable(s, minIdle, true)) c.push_back(s);
     static int logged = 0;
     if (c.empty()) {
         if (logged++ < 20)

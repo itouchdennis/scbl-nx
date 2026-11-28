@@ -1775,6 +1775,15 @@ HLE(gx2, GX2DrawDone) {
 }
 namespace dtrace { void on_swap(uint64_t swap, uint64_t steps); }
 HLE(gx2, GX2SwapScanBuffers) {
+    threads::evtrace_note('F', 0, c->lr);
+    {  // (scbl-nx) SCBL_EVTRACE_AT=<swap>: the event trace from that swap on, for 3 s (desktop tests)
+        static const uint64_t at = [] {
+            const char* e = getenv("SCBL_EVTRACE_AT");
+            return e ? strtoull(e, nullptr, 10) : 0ull;
+        }();
+        static uint64_t swaps = 0;
+        if (at && ++swaps == at) threads::evtrace_start(3.0);
+    }
     // (scbl-nx) the thread that presents issues nearly every GX2 call: it stages them as the threads of emulated
     // core 1 do (Blacklist's UE3 rendering thread runs on core 0; each of its calls took the queue's lock, contended
     // by the render thread: ~25% of the thread on the console, profile 2026-11-28). WWHD_GX2_STAGE_SWAPPER=0: off

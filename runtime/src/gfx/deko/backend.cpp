@@ -1538,6 +1538,7 @@ void swap() {
             comboLast = now;
             const std::string why = thread_sampler::start(profileSeconds);
             LOG("[profile] L+R+ZL+ZR: %s", why.empty() ? "started" : why.c_str());
+            threads::evtrace_start(3.0);  // (the first 3 s: who waits for whom, logs/events_<n>.txt)
         } else if (combo || (R.frame % 30 == 0 && access("trace.now", F_OK) == 0)) {
             if (combo) comboLast = now;
             else unlink("trace.now");

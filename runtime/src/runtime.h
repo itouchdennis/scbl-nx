@@ -83,6 +83,12 @@ void release_core();
 void set_service_core(uint32_t core);
 uint32_t diagnostic_count(); // normal-thread numeric summary, no names/CPU contents
 void report_sched();  // log per-thread core usage
+// (scbl-nx) event trace: for `seconds` from now every event wait/signal, semaphore wait/signal and swap with its time,
+// guest thread, object and caller, then logs/events_<n>.txt (the critical path through a frame); evtrace_note: kind
+// 'W' wait begins, 'w' wait ends, 'S' signal, 'A' signal all, 'P' semaphore wait begins, 'p' ends, 'V' semaphore
+// signal, 'F' a swap
+void evtrace_start(double seconds);
+void evtrace_note(char kind, uint32_t obj, uint32_t lr);
 // diagnostics the settings menu turns on and off while the game runs: the main thread's runtime calls every 5 s
 // (WWHD_MAIN_SAMPLER=1; on the Switch the menu's saved choice) and every game thread's core use every 5 s
 // (WWHD_SCHED_STATS=2; on the Switch in settings.ini's [dev] section)
