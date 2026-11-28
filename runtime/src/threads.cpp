@@ -916,8 +916,8 @@ static void* thread_main(void* p) {
     // let macOS park them on efficiency cores, which showed up as the main thread holding its core
     // without getting CPU time
     host::boost_thread_priority();
-    LOG("[thread] start \"%s\" core %d prio %d affinity %X", name.c_str(), ht->core, (int)ld32(ht->guest + osthread::kBasePrio),
-        ld32(ht->guest + osthread::kAffinity));
+    LOG("[thread] start \"%s\" core %d prio %d affinity %X (guest %08X)", name.c_str(), ht->core,
+        (int)ld32(ht->guest + osthread::kBasePrio), ld32(ht->guest + osthread::kAffinity), ht->guest);
     uint32_t rv = 0;
     // A thread resumed while another owner holds an authenticated freeze must
     // not execute its first guest instruction before passing the same gate.

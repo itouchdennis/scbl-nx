@@ -1761,6 +1761,22 @@ HLE(gx2, GX2DrawDone) {
 }
 namespace dtrace { void on_swap(uint64_t swap, uint64_t steps); }
 HLE(gx2, GX2SwapScanBuffers) {
+    {  // (scbl-nx) which of the game's threads makes the frames (UE3's rendering thread, not its game thread)
+        static uint32_t logged = 0;
+        if (threads::current_thread() != logged) {
+            logged = threads::current_thread();
+            LOG("[gx2] swaps from guest thread %08X (core %d)", logged, threads::current_core());
+#ifdef __SWITCH__
+            // the thread sampler (SCBL_PROFILE) also follows it: the game's thread "game" is UE3's game thread
+            static bool added = false;
+            if (!added && threads::current()) {
+                added = true;
+                thread_sampler::add_current_thread("ue3render");
+                thread_sampler::set_guest_stack(&threads::current()->r[1]);
+            }
+#endif
+        }
+    }
     const uint64_t watchSwap = g_watch_swaps.fetch_add(1, std::memory_order_relaxed) + 1;
     // test aid for the watchdog: WWHD_TEST_HANG_AT=<swap>:<seconds> stops the game's thread in that swap
     static const std::pair<uint64_t, unsigned> hangAt = [] {

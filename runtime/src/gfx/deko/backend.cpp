@@ -1528,7 +1528,17 @@ void swap() {
         if (!held) comboSince = 0;
         else if (!comboSince) comboSince = now;
         const bool combo = held && now - comboSince >= 500'000'000ull && now - comboLast >= 5'000'000'000ull;
-        if (combo || (R.frame % 30 == 0 && access("trace.now", F_OK) == 0)) {
+        // SCBL_PROFILE=<seconds>: the combo samples the frame threads instead (logs/prof_<n>.samples,
+        // tools/switch/main_profile.py with this build's scbl.elf)
+        static const double profileSeconds = [] {
+            const char* e = getenv("SCBL_PROFILE");
+            return e ? atof(e) : 0.0;
+        }();
+        if (combo && profileSeconds > 0) {
+            comboLast = now;
+            const std::string why = thread_sampler::start(profileSeconds);
+            LOG("[profile] L+R+ZL+ZR: %s", why.empty() ? "started" : why.c_str());
+        } else if (combo || (R.frame % 30 == 0 && access("trace.now", F_OK) == 0)) {
             if (combo) comboLast = now;
             else unlink("trace.now");
             traceUntil = R.frame + 2;

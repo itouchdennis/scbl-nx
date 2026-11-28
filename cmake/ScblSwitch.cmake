@@ -14,7 +14,7 @@ macro(scbl_switch_sources)
   list(APPEND GX2_SOURCES ${R}/gfx/renderer.cpp ${R}/gfx/display_modes.cpp ${DEKO3D_SOURCES}
        ${R}/platform/input_switch.cpp ${R}/platform/audio_out_switch.cpp ${R}/audio_out.cpp
        ${R}/platform/core_switch.cpp ${R}/platform/posix_stubs_switch.cpp ${R}/platform/settings_ini.cpp
-       ${R}/input_map.cpp)
+       ${R}/input_map.cpp ${R}/platform/thread_sampler_switch.cpp)
   add_subdirectory(runtime/third_party/uam EXCLUDE_FROM_ALL)
   add_subdirectory(runtime/third_party/deko3d EXCLUDE_FROM_ALL)
   # no frame-pointer setup in each of the ~200,000 recompiled functions (code size: the Switch's caches are small)

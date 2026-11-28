@@ -64,9 +64,11 @@ bool get(const char*, std::string&) { return false; }
 namespace perf_hint {
 void add_current_thread() {}
 }
+#ifndef __SWITCH__  // (the Switch builds the sampler)
 namespace thread_sampler {
 void add_current_thread(const char*) {}
 }
+#endif
 namespace crash_context {
 void redact(int fd, std::string_view text, Output out) { out(fd, text.data(), text.size()); }
 void note(int, Output) {}
