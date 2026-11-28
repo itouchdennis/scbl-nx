@@ -1179,7 +1179,44 @@ HLE(coreinit, OSSleepTicks) {
         threads::park_sleep_until(std::chrono::steady_clock::now() + std::min(left, slice));
     }
 }
-HLE(coreinit, OSSetThreadName) { st32(arg(c, 0) + osthread::kName, arg(c, 1)); }
+// (scbl-nx) threads moved to another emulated core by name, when the game names them: Blacklist runs its main
+// thread, Particles and AnimThread2 on core 1, which was full (97%) while core 2 had room (~40%; console,
+// 2026-11-28). SCBL_THREAD_CORES="name=core,name=core" (0: none; unset: the list below)
+static int moved_core(const std::string& name) {
+    static const std::vector<std::pair<std::string, int>> list = [] {
+        std::vector<std::pair<std::string, int>> l;
+        const char* e = getenv("SCBL_THREAD_CORES");
+        std::string spec = e ? e : "Blacklist::Particles=2,Blacklist::AnimThread2=2";
+        if (spec == "0") return l;
+        size_t pos = 0;
+        while (pos < spec.size()) {
+            size_t end = spec.find(',', pos);
+            if (end == std::string::npos) end = spec.size();
+            const std::string item = spec.substr(pos, end - pos);
+            if (size_t eq = item.rfind('='); eq != std::string::npos && eq + 1 < item.size())
+                l.emplace_back(item.substr(0, eq), atoi(item.c_str() + eq + 1) % 3);
+            pos = end + 1;
+        }
+        return l;
+    }();
+    for (const auto& [n, core] : list)
+        if (n == name) return core;
+    return -1;
+}
+HLE(coreinit, OSSetThreadName) {
+    st32(arg(c, 0) + osthread::kName, arg(c, 1));
+    const std::string name = arg(c, 1) ? mem::read_cstr(arg(c, 1)) : std::string();
+    const int core = name.empty() ? -1 : moved_core(name);
+    if (core < 0) return;
+    if (HostThread* ht = host_thread(arg(c, 0)); ht && ht->core != uint32_t(core)) {
+        LOG("[thread] \"%s\" moved from core %u to core %d (SCBL_THREAD_CORES)", name.c_str(), ht->core, core);
+        ht->core = ht->cpu.core = uint32_t(core);  // (its emulated core: applies at its next schedule)
+#ifdef __SWITCH__
+        if (ht->nx != INVALID_HANDLE && host::core_layout_on())
+            svcSetThreadCoreMask(ht->nx, core % 3 == 1 ? 1 : core % 3, core % 3 == 1 ? 0x2 : 0x5);
+#endif
+    }
+}
 HLE(coreinit, OSSetThreadAffinity) {
     st32(arg(c, 0) + osthread::kAffinity, arg(c, 1));
     if (HostThread* ht = host_thread(arg(c, 0))) ht->core = core_from_affinity(arg(c, 1), ht->core);  // applies at next schedule
