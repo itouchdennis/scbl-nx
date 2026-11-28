@@ -90,7 +90,9 @@ void occlusion_poll() {
 // (diagnosis) what the renderer holds for a query
 void describe(uint32_t data, char* out, size_t size) {
     size_t n = 0, same = 0;
-    int k = snprintf(out, size, "%zu open, %zu free", g_open.size(), g_free.size());
+    int k = snprintf(out, size, "%zu open, %zu free; frame %llu open %d, submits %llu, draws %llu, reports %llu",
+                     g_open.size(), g_free.size(), (unsigned long long)R.frame, int(frame_open()),
+                     (unsigned long long)R.perf.flushes, (unsigned long long)R.drawCount, (unsigned long long)g_reports);
     for (const Open& o : g_open) {
         if (o.token.data != data) continue;
         same++;

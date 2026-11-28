@@ -3,6 +3,7 @@
 #include "runtime.h"
 
 #include <atomic>
+#include <chrono>
 #include <mutex>
 #include <unordered_map>
 
@@ -16,6 +17,7 @@ struct Query {
     bool ready = true;
     uint64_t samples = 0;
     uint32_t polls = 0;    // polls while not ready (a stalled query gives up, below)
+    std::chrono::steady_clock::time_point firstMiss{};
 };
 std::mutex g_mutex;
 std::unordered_map<uint32_t, Query> g_queries;
@@ -64,10 +66,19 @@ bool guest_result(uint32_t data, uint64_t& samples, bool* first_miss) {
         // a query whose draws never come back (a renderer path without queries, a lost submission) must not stall a
         // game that waits for it: after many polls it counts as visible
         if (first_miss) *first_miss = q.polls == 0;
-        if (++q.polls < 4000) return false;
+        // (scbl-nx) and after 20 ms (WWHD_QUERY_WAIT_MS; was only the 4000 polls, ~0.4 s): in Blacklist's Paladin
+        // the deko3d renderer's results did not come while the game waited, 4 queries a frame took the frame to ~1 fps
+        static const int waitMs = [] {
+            const char* e = getenv("WWHD_QUERY_WAIT_MS");
+            return e && *e ? atoi(e) : 20;
+        }();
+        const auto now = std::chrono::steady_clock::now();
+        if (q.polls == 0) q.firstMiss = now;
+        ++q.polls;
+        if (q.polls < 4000 && (waitMs <= 0 || now - q.firstMiss < std::chrono::milliseconds(waitMs))) return false;
         static int logged = 0;  // (scbl-nx, diagnosis) why a query never came back
         if (logged++ < 12) {
-            char d[256] = "";
+            char d[512] = "";
             if (g_backend.describe) g_backend.describe(data, d, sizeof d);
             LOG("[gx2] occlusion query %08X timed out: generation %u, ended %d, pending %u, samples %llu; render thread's "
                 "open query %08X/%u; ops: %llu begins, %llu ends (%llu of another query, %llu stale); renderer: %s", data,
