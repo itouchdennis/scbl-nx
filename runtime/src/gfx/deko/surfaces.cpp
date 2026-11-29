@@ -725,8 +725,13 @@ void upload_surface(Surface* s) {
     // (scbl-nx) a small texture the CPU has changed before (Blacklist's glyph cache: a new subtitle's letters) in
     // full every 4th frame: the sparse samples missed a letter or two, which stayed garbage until the full check
     // every 256 frames (2026-11-28)
-    if (!full && s->reuploads && s->dataSize && s->dataSize <= (2u << 20) && (phase & 3) == 0) full = true;
-    if (!full && s->dataSize && s->dataSize <= (1u << 20) && (phase & 63) == 0) full = true;  // (its first change)
+    if (!full && s->reuploads && s->dataSize && s->dataSize <= (4u << 20)) {
+        // (scbl-nx) one the CPU changed in the last ~4 s (a video it decodes into a texture: the cutscenes' Bink
+        // holograms, an atlas mostly black where the samples land) in full every frame: the GPU showed one ~100
+        // video frames old (2026-11-29). Else every 4th frame.
+        if (R.frame - s->changedFrame < 120 || (phase & 3) == 0) full = true;
+    }
+    if (!full && s->dataSize && s->dataSize <= (4u << 20) && (phase & 31) == 0) full = true;  // (its first change)
     if (!full && R.frame - s->changedFrame >= 64 && (phase & 3) != 0) return;
     ScopedTime timer{R.perf.uploadNs};
     uint64_t sparse = sparse_hash(s);
