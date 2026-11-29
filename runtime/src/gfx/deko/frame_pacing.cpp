@@ -31,7 +31,11 @@ using gfxdk::R;
 namespace {
 std::atomic<int> g_mode{[] {
     const char* e = getenv("WWHD_DK_PACING");
-    return e ? std::clamp(atoi(e), 0, 1) : 1;  // mode 1 by default (#23)
+    if (e) return std::clamp(atoi(e), 0, 1);
+    // (scbl-nx) SCBL_FPS=60 in env.txt: swap interval 1, up to 60 fps where the console keeps up (the game asks for
+    // 30); SCBL_FPS=30 (the default): the game's own swap interval
+    if (const char* f = getenv("SCBL_FPS"); f && atoi(f) >= 60) return 0;
+    return 1;  // mode 1 by default (#23)
 }()};
 
 // GPU-written report: the frame number (word 0) and the GPU's timestamp (bytes 8..15)

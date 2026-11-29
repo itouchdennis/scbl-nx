@@ -81,7 +81,12 @@ Each start writes a log to `sdmc:/switch/scbl/logs/`. Options for testing go int
 
 ```
 WWHD_DYNAMIC_RES=0
+WWHD_LANGUAGE=3
+SCBL_FPS=60
 ```
+
+`WWHD_LANGUAGE`: the game's language (1 English, 2 French, 3 German, 4 Italian, 5 Spanish, 8 Dutch, ...; default: the
+Switch's). `SCBL_FPS=60` lets the game run above its own 30 fps cap where the console keeps up (default 30).
 
 ## Build for Linux (development)
 
