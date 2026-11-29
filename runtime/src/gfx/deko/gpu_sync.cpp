@@ -51,6 +51,36 @@ bool hazard_write(const Surface* s) { return s && s->syncRead == g_epoch; }    /
 bool hazard_read(const Surface* s) { return s && s->syncWrite == g_epoch; }    // read now, written since
 }  // namespace
 
+namespace {
+uint64_t g_xferSeq = 0, g_xferDone = 0;  // copies recorded / covered by a Full barrier
+bool xfer_pending(const Surface* s) { return s && s->xferSeq > g_xferDone; }
+}  // namespace
+bool sync_lazy_transfers() {
+    static const bool on = [] {
+        const char* e = getenv("SCBL_DK_LAZY_TRANSFERS");
+        return !(e && *e == '0');
+    }();
+    return on;
+}
+void sync_transfers_flush() {
+    if (g_xferSeq > g_xferDone) sync_barrier(DkBarrier_Full, DkInvalidateFlags_Image, SyncWhy::TransferAfter);
+}
+void sync_transfer_written(Surface* dst) {
+    if (!sync_lazy_transfers() || !dst) {
+        sync_transfer_end();
+        return;
+    }
+    dst->xferSeq = ++g_xferSeq;
+}
+void sync_transfer_wait(const Surface* a, const Surface* b) {
+    if (xfer_pending(a) || xfer_pending(b)) sync_transfers_flush();
+}
+bool sync_transfer_needs_before(const Surface* src, const Surface* dst) {
+    // the 3D engine used it since the last Full barrier (Fragments barriers do not order the copy engine)
+    auto used = [](const Surface* s) { return s && (s->syncRead >= g_fullEpoch || s->syncWrite >= g_fullEpoch); };
+    return used(src) || used(dst);
+}
+
 bool sync_lazy_barriers() {
     static const bool on = env_on("WWHD_DK_LAZY_BARRIERS", true);
     return on;
@@ -124,6 +154,7 @@ void sync_barrier(DkBarrier mode, uint32_t invalidate, SyncWhy why) {
     // (scbl-nx, diagnosis) in the GPU pass timing a Full barrier has its own entry (it waits for everything before it)
     if (mode == DkBarrier_Full) gpu_pass_mark("full barrier", nullptr, nullptr);
     dkCmdBufBarrier(R.cmd, mode, invalidate);
+    if (mode == DkBarrier_Full) g_xferDone = g_xferSeq;  // (every copy recorded before it is complete)
     if (mode == DkBarrier_Full) gpu_pass_mark("after a full barrier", nullptr, nullptr);
     g_count.barriers[size_t(why)]++;
     if (mode >= DkBarrier_Fragments && (invalidate & DkInvalidateFlags_Image)) g_epoch++;
@@ -150,6 +181,7 @@ void sync_frame_start() {
 
 void sync_present() {
     sync_flush_pending();
+    sync_transfers_flush();  // (the scan copy the present samples, and every other)
     // what the frame's passes rendered is complete before the picture is sampled
     sync_barrier(DkBarrier_Fragments, DkInvalidateFlags_Image, SyncWhy::Present);
     // the present pass binds the swapchain's depth buffer: zcull holds that one's now
@@ -171,6 +203,12 @@ void sync_draw_sample(Surface* s) {
 
 void sync_draw_check(const std::array<Surface*, 8>& colors, Surface* depth, bool depthWrites, bool boundDepthSampled) {
     sync_flush_pending();
+    if (g_xferSeq > g_xferDone) {  // (scbl-nx) a copy into what this draw samples or renders into
+        bool wait = xfer_pending(depth);
+        for (auto* c : colors) wait |= xfer_pending(c);
+        for (uint32_t i = 0; i < g_sampledCount && !wait; i++) wait = xfer_pending(g_sampled[i]);
+        if (wait) sync_transfers_flush();
+    }
     const bool lazy = sync_lazy_barriers();
     if (!lazy && !boundDepthSampled) return;  // the old path: barriers at target changes and clears only
     bool raw = false, war = false;
@@ -218,6 +256,7 @@ void sync_zcull_reset(const Surface* depth, uint32_t slice) {
 // ---- clears
 void sync_clear_begin(Surface* s) {
     sync_flush_pending();
+    sync_transfer_wait(s, nullptr);
     if (sync_lazy_barriers() && hazard_write(s))
         sync_barrier(DkBarrier_Fragments, DkInvalidateFlags_Image, SyncWhy::WriteAfterRead);
 }
@@ -251,6 +290,7 @@ void sync_transfer_begin(bool workSince) {
 void sync_transfer_end() { sync_barrier(DkBarrier_Full, DkInvalidateFlags_Image, SyncWhy::TransferAfter); }
 
 void sync_upload_begin(Surface* s, bool workSince) {
+    sync_transfer_wait(s, nullptr);
     if (!sync_upload_batch()) {
         sync_transfer_begin(workSince);
         return;

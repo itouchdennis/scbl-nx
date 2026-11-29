@@ -480,6 +480,25 @@ void transfer_end() {
     sync_transfer_end();
     g_transferWork = work_counter();
 }
+// (scbl-nx) a copy from src into dst with lazy barriers (dk_sync.h): before it only what it depends on, after it
+// nothing until dst is used
+void transfer_begin(const Surface* src, const Surface* dst) {
+    if (!sync_lazy_transfers()) {
+        transfer_begin();
+        return;
+    }
+    sync_flush_pending();  // (uploads in flight: their barrier, as before a transfer)
+    sync_transfer_wait(src, dst);
+    if (sync_transfer_needs_before(src, dst)) sync_barrier(DkBarrier_Full, DkInvalidateFlags_Image, SyncWhy::TransferBefore);
+}
+void transfer_end(Surface* dst) {
+    if (!sync_lazy_transfers()) {
+        transfer_end();
+        return;
+    }
+    sync_transfer_written(dst);
+    g_transferWork = work_counter();
+}
 void upload_begin(Surface* s) { sync_upload_begin(s, work_counter() != g_transferWork); }
 void upload_end() {
     sync_upload_end();
@@ -1520,7 +1539,7 @@ void blit(Surface* src, uint32_t srcLevel, uint32_t srcLayer, uint32_t sw, uint3
     dw = std::min(dw, std::max(dst->img.pw >> dstLevel, 1u));
     dh = std::min(dh, std::max(dst->img.ph >> dstLevel, 1u));
     if (!sw || !sh || !dw || !dh) return;
-    transfer_begin();
+    transfer_begin(src, dst);
     if (same_2d_class(src, dst) && !src->fmt.compressed) {
         // 2D engine (depth always: plan section 3)
         DkImageView sv = transfer_view(src->img, srcLevel), dv = transfer_view(dst->img, dstLevel);
@@ -1538,11 +1557,11 @@ void blit(Surface* src, uint32_t srcLevel, uint32_t srcLayer, uint32_t sw, uint3
             LOG("[dk] blit %s (%ux%u) -> %s (%ux%u) skipped: formats 0x%X -> 0x%X have no 2D-engine path", describe(src).c_str(),
                 sw, sh, describe(dst).c_str(), dw, dh, src->format, dst->format);
     }
-    if (g_blitBatch) {
+    if (g_blitBatch && !sync_lazy_transfers()) {
         g_blitEndPending = true;
         g_transferWork = work_counter();  // (the next copy of the batch needs no barrier before it)
     } else
-        transfer_end();
+        transfer_end(dst);
 }
 
 Surface* feedback_copy(Surface* s) {
@@ -1576,10 +1595,10 @@ Surface* feedback_copy(Surface* s) {
             for (uint32_t layer = 0; layer < layers; layer++)
                 blit(s, 0, layer, s->width, s->height, copy.get(), 0, layer, s->width, s->height);
         } else {
-            transfer_begin();
+            transfer_begin(s, copy.get());
             copy_image(s, 0, 0, copy.get(), 0, 0, s->img.pw, s->img.ph,
                        s->img.type == DkImageType_3D ? std::max(s->slices, 1u) : layers);
-            transfer_end();
+            transfer_end(copy.get());
         }
         seq = s->writeSeq;
     }
@@ -1617,9 +1636,9 @@ Surface* volume_source(Surface* s, const uint32_t* texWords) {
     if (seq != s->writeSeq) {
         if (g_traceFrame) trace_event("3D copy of %s", trace_name(s).c_str());
         // (the copy engine: layer z of the array -> slice z of the 3D image)
-        transfer_begin();
+        transfer_begin(s, copy.get());
         copy_image(s, 0, 0, copy.get(), 0, 0, s->img.pw, s->img.ph, s->img.layers);
-        transfer_end();
+        transfer_end(copy.get());
         note_write(copy.get());
         seq = s->writeSeq;
     }
@@ -2088,10 +2107,10 @@ void copy_surface(uint32_t srcAddr, uint32_t srcMip, uint32_t srcSlice, uint32_t
         if (gpuSrc != dst && gpuSrc->scale == dst->scale && !gpuSrc->fmt.depth) {
             const uint32_t pw = std::min(scaled_size(cw, dst->scale), std::max(gpuSrc->img.pw >> gpuLevel, 1u));
             const uint32_t ph = std::min(scaled_size(ch, dst->scale), std::max(gpuSrc->img.ph >> gpuLevel, 1u));
-            transfer_begin();
+            transfer_begin(gpuSrc, dst);
             copy_image(gpuSrc, gpuLevel, gpuSrc->img.type == DkImageType_2D ? 0 : srcSlice, dst, 0,
                        dst->img.type == DkImageType_2D ? 0 : dstSlice, std::min(pw, dst->img.pw), std::min(ph, dst->img.ph), 1);
-            transfer_end();
+            transfer_end(dst);
         } else  // depth (2D engine), the same image, or resampled between internal resolutions
             blit(gpuSrc, gpuLevel, srcSlice, cw, ch, dst, 0, dstSlice, cw, ch);
         mark_gpu_written(dst);
@@ -2210,9 +2229,9 @@ void copy_scan(Surface* src, std::unique_ptr<Surface>& scan) {
         scan->scale = src->scale;  // presenting scales it to the window
         create_surface_image_or_reset(scan);
     }
-    transfer_begin();
+    transfer_begin(src, scan.get());
     copy_image(src, 0, 0, scan.get(), 0, 0, std::min(src->img.pw, scan->img.pw), std::min(src->img.ph, scan->img.ph), 1);
-    transfer_end();
+    transfer_end(scan.get());
     mark_gpu_written(scan.get());
 }
 

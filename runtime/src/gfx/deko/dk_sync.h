@@ -78,6 +78,14 @@ void sync_clear_end(Surface* s, bool depthCleared, uint32_t lastSlice);
 // ---- transfers (surfaces.cpp). workSince: draws or clears were recorded since the last transfer
 void sync_transfer_begin(bool workSince);
 void sync_transfer_end();
+// (scbl-nx) lazy transfer barriers (SCBL_DK_LAZY_TRANSFERS, on unless =0): the Full barrier after a copy into dst is
+// left to the first use of dst (a draw sampling or rendering into it, a clear, a copy, an upload, the present);
+// before a copy, a Full barrier only when the 3D engine used src or dst since the last one
+bool sync_lazy_transfers();
+void sync_transfer_written(Surface* dst);
+void sync_transfer_wait(const Surface* a, const Surface* b);
+bool sync_transfer_needs_before(const Surface* src, const Surface* dst);
+void sync_transfers_flush();
 void sync_upload_begin(Surface* s, bool workSince);
 void sync_upload_end();
 void sync_flush_pending();  // the barrier deferred uploads still need, now

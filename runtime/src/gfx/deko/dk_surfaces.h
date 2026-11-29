@@ -166,6 +166,7 @@ struct Surface {
     // GPU ordering (dk_sync.h): the barrier epoch of its last GPU read (sampled by a draw) and write (a draw
     // or clear rendered it); 0: none
     uint64_t syncRead = 0, syncWrite = 0;
+    uint64_t xferSeq = 0;  // (scbl-nx) the transfer that wrote it last (its barrier deferred: gpu_sync.cpp)
     bool writebackPending = false;  // a CPU-read surface written since the last guest_writeback
     FormatInfo fmt;
     std::shared_ptr<GuestLayout> guest;
