@@ -570,7 +570,17 @@ static void render_thread_main() {
     // core 0 26.15, cores 0 and 2 25.74). WWHD_RENDER_PIN=0 ([dev]) restores the two-core mask.
     if (host::core_layout_on()) {
         const char* e = getenv("WWHD_RENDER_PIN");
-        if (!(e && *e == '0')) host::set_thread_cores(2, 0x4);
+        // (scbl-nx) SCBL_RENDER_CORE=3: on the fourth core (a forwarder) instead, away from emulated core 2's
+        // threads, the audio and the loaders that share host core 2 (a test: core 2 was ~86% busy)
+        const char* rc = getenv("SCBL_RENDER_CORE");
+        u64 mask = 0;
+        const bool core3 = rc && atoi(rc) == 3 && R_SUCCEEDED(svcGetInfo(&mask, InfoType_CoreMask, CUR_PROCESS_HANDLE, 0)) &&
+                           (mask & 0x8);
+        if (core3) {
+            host::set_thread_cores(3, 0x8);
+            LOG("[gx2] render thread on core 3 (SCBL_RENDER_CORE)");
+        } else if (!(e && *e == '0'))
+            host::set_thread_cores(2, 0x4);
     }
 #endif
     // the game thread waits at its swap for depth-peek answers: wake this thread's command wait so it
