@@ -1493,6 +1493,13 @@ bool same_2d_class(const Surface* a, const Surface* b) {
 }
 }  // namespace
 
+// (scbl-nx) a mip chain's level copies in a row share the barrier after them (with_chain): each blit's own was ~40
+// Full barriers a frame for Blacklist's two depth pyramids
+static bool g_blitBatch = false, g_blitEndPending = false;
+static void blit_batch_end() {
+    if (g_blitEndPending) transfer_end();
+    g_blitEndPending = false;
+}
 void blit(Surface* src, uint32_t srcLevel, uint32_t srcLayer, uint32_t sw, uint32_t sh, Surface* dst, uint32_t dstLevel,
           uint32_t dstLayer, uint32_t dw, uint32_t dh) {
     if (!src || !dst || !src->img.valid || !dst->img.valid) return;
@@ -1526,7 +1533,11 @@ void blit(Surface* src, uint32_t srcLevel, uint32_t srcLayer, uint32_t sw, uint3
             LOG("[dk] blit %s (%ux%u) -> %s (%ux%u) skipped: formats 0x%X -> 0x%X have no 2D-engine path", describe(src).c_str(),
                 sw, sh, describe(dst).c_str(), dw, dh, src->format, dst->format);
     }
-    transfer_end();
+    if (g_blitBatch) {
+        g_blitEndPending = true;
+        g_transferWork = work_counter();  // (the next copy of the batch needs no barrier before it)
+    } else
+        transfer_end();
 }
 
 Surface* feedback_copy(Surface* s) {
@@ -1720,15 +1731,20 @@ Surface* mip_chain(Surface* s, const uint32_t* texWords, const uint32_t* sampler
         }
         if (!copied && g_traceFrame) trace_event("mip chain of %s (%u levels) from level %u", trace_name(s).c_str(), mips, l);
         const uint32_t w = std::max(c->width >> l, 1u), h = std::max(c->height >> l, 1u);
+        g_blitBatch = true;  // (one barrier after the copies, below; before a level halved from the one below it)
         if (src)
             blit(const_cast<Surface*>(src), 0, 0, src->width, src->height, c.get(), l, 0, w, h);
-        else
+        else {
+            blit_batch_end();
             blit(c.get(), l - 1, 0, std::max(c->width >> (l - 1), 1u), std::max(c->height >> (l - 1), 1u), c.get(), l, 0, w, h);
+        }
+        g_blitBatch = false;
         ch.from[l] = src;
         ch.seq[l] = seq;
         below = copied = true;
         g_levelCopies++;
     }
+    blit_batch_end();
     if (copied) note_write(c.get());
     if (R.frame >= g_logFrame + 600) {
         if (g_logFrame)
