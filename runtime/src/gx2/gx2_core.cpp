@@ -801,6 +801,18 @@ static void enqueue(Op op, const uint32* payload, uint32 n) {
     if (g_q_waiting) g_q_cv.notify_one();
 }
 
+// (scbl-nx) precise timestamps (GX2WaitTimeStamp below)
+static std::atomic<uint64_t> g_ts_executed{0};
+static std::atomic<int> g_ts_waiters{0};
+static void ts_mark_executed(uint64_t ts) {
+    uint64_t e = g_ts_executed.load();
+    while (e < ts && !g_ts_executed.compare_exchange_weak(e, ts)) {}
+    if (g_ts_waiters.load()) {
+        std::lock_guard<std::mutex> lk(g_q_mutex);
+        g_q_done_cv.notify_all();
+    }
+}
+
 // block the game thread until the render thread has executed everything queued so far
 static std::atomic<uint64_t> g_sync_wait_ns{0}, g_syncs{0};
 uint64_t game_sync_wait_ns() { return g_sync_wait_ns.load(std::memory_order_relaxed); }
@@ -1273,6 +1285,7 @@ static void execute_op(Op op, const uint32* p, uint32 n) {
         break;
     }
     case OP_LOCKSTEP: lockstep::render_tag(p, n); break;  // (this fork, #67)
+    case OP_TS_MARK: ts_mark_executed(uint64_t(p[0]) | (uint64_t(p[1]) << 32)); break;
     default: break;
     }
 }
@@ -2194,7 +2207,26 @@ static void retire_timestamps(uint64_t upTo) {
     uint64_t r = g_ts_retired.load();
     while (r < upTo && !g_ts_retired.compare_exchange_weak(r, upTo)) {}
 }
-HLE(gx2, GX2GetLastSubmittedTimeStamp) { ret64(c, g_ts_submitted.fetch_add(1) + 1); }
+// (scbl-nx) Blacklist waits ~120 times a second for a timestamp a few steps older than the newest, and waiting for
+// the render thread to run everything queued (the game's whole frame so far) took ~7 ms each on a desktop PC: the game
+// could not run ahead of the render thread, nor the render thread ahead of the GPU. Each timestamp handed out is now a
+// mark in the command stream, and GX2WaitTimeStamp waits until the render thread passed that mark. The GX2DrawDone
+// work (results the CPU reads, written back to guest memory) is still queued at every wait, without waiting for it:
+// such results arrive one wait later. Off by default (SCBL_PRECISE_TS=1: on): the waits were no shorter on a desktop
+// PC (the render thread really was that far behind), and lamps lost their glow (the light visibility results the CPU
+// reads came too late), 2026-11-29
+static bool precise_ts() {
+    static const bool on = [] {
+        const char* e = getenv("SCBL_PRECISE_TS");
+        return e && *e == '1';
+    }();
+    return on;
+}
+HLE(gx2, GX2GetLastSubmittedTimeStamp) {
+    const uint64_t ts = g_ts_submitted.fetch_add(1) + 1;
+    if (precise_ts()) emit_host(OP_TS_MARK, {uint32(ts), uint32(ts >> 32)});
+    ret64(c, ts);
+}
 HLE(gx2, GX2GetRetiredTimeStamp) { ret64(c, g_ts_submitted.load()); }
 HLE(gx2, GX2WaitTimeStamp) {
     // (diagnosis, WWHD_SYNC_STATS) how far behind the newest timestamp the waited one is
@@ -2214,6 +2246,46 @@ HLE(gx2, GX2WaitTimeStamp) {
     // (Blacklist waits for old ones about a third of the time)
     const uint64_t ts = (uint64_t(arg(c, 0)) << 32) | arg(c, 1);
     if (ts <= g_ts_retired.load()) { ret(c, 1); return; }
+    static std::atomic<uint64_t> nPassed{0}, nWaited{0}, nFallback{0}, waitNs{0};
+    if (stats) {
+        static std::atomic<uint64_t> calls{0};
+        if ((calls.fetch_add(1) + 1) % 600 == 0)
+            LOG("[gx2] precise timestamp waits: %llu already passed, %llu waited (%.2f ms each), %llu full waits",
+                (unsigned long long)nPassed.load(), (unsigned long long)nWaited.load(),
+                nWaited.load() ? waitNs.load() / 1e6 / nWaited.load() : 0.0, (unsigned long long)nFallback.load());
+    }
+    if (precise_ts() && g_render_thread) {
+        BlockingScope b;
+        emit_host(OP_DRAW_DONE, {});  // (also hands this thread's staged commands, marks among them, over)
+        if (g_ts_executed.load() >= ts) {
+            nPassed++;
+            retire_timestamps(ts);
+            ret(c, 1);
+            return;
+        }
+        // a mark another thread still holds in its staging buffer would never come: after 50 ms, the full wait
+        const auto t0 = std::chrono::steady_clock::now();
+        g_ts_waiters++;
+        bool passed;
+        {
+            std::unique_lock<std::mutex> lk(g_q_mutex);
+            passed = g_q_done_cv.wait_for(lk, std::chrono::milliseconds(50), [&] { return g_ts_executed.load() >= ts; });
+        }
+        g_ts_waiters--;
+        if (passed) {
+            nWaited++;
+            waitNs += uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
+            retire_timestamps(ts);
+            ret(c, 1);
+            return;
+        }
+        nFallback++;
+        const uint64_t covers = g_ts_submitted.load();
+        render_sync(kSyncWaitTs);
+        retire_timestamps(covers);
+        ret(c, 1);
+        return;
+    }
     const uint64_t covers = g_ts_submitted.load();
     BlockingScope b;
     emit_host(OP_DRAW_DONE, {});

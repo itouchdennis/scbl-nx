@@ -1146,7 +1146,9 @@ bool evictable(const Surface* s, uint64_t minIdle, bool pressure = false) {
     if (s == S.tvSource || s == S.scanSrc) return false;
     if (s->gpuWritten || s->renderTarget) {
         if (!g_targetIdleFrames) return false;
-        minIdle = std::max<uint64_t>(minIdle, pressure ? std::min<uint64_t>(g_targetIdleFrames, 600) : g_targetIdleFrames);
+        // (the last try before an image is not made, minIdle kFrames + 1: render targets idle for 120 frames)
+        const uint64_t underPressure = minIdle <= kFrames + 1 ? 120 : 600;
+        minIdle = std::max<uint64_t>(minIdle, pressure ? std::min<uint64_t>(g_targetIdleFrames, underPressure) : g_targetIdleFrames);
     }
     return frame_retired(s->useFrame) && R.frame + 1 - s->useFrame >= minIdle;
 }

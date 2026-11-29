@@ -61,6 +61,9 @@ enum Op : uint32_t {
     OP_HUD_MARK,
     // (scbl-nx) occlusion query: begin (1) or end (0), GX2QueryData address, generation (occlusion.h)
     OP_QUERY,
+    // (scbl-nx) host-only, never recorded: GX2 timestamp (low, high word) handed out here; the render thread got
+    // this far (GX2WaitTimeStamp waits for exactly this point, not for everything queued since)
+    OP_TS_MARK,
     OP_COUNT
 };
 

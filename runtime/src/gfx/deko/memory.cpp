@@ -143,12 +143,26 @@ bool add_chunk(uint32_t size) {
         const char* e = getenv("WWHD_DK_IMAGE_CHUNKS_MAX");
         return e && *e ? size_t(strtoul(e, nullptr, 10)) : SIZE_MAX;
     }();
-    void* storage = g_chunks.size() < maxChunks ? aligned_alloc(DK_MEMBLOCK_ALIGNMENT, size) : nullptr;
+    // (scbl-nx) the heap keeps WWHD_DK_HEAP_RESERVE_MB (160) for everything else: Blacklist's render targets filled
+    // the image heap to 1088 MiB after ~40 minutes, and then a guest coroutine's 2 MiB host stack found no memory and
+    // the game ended (2026-11-29). Without a new chunk, older render targets are evicted instead (surfaces.cpp)
+    static const size_t reserveMib = [] {
+        const char* e = getenv("WWHD_DK_HEAP_RESERVE_MB");
+        return e && *e ? size_t(strtoul(e, nullptr, 10)) : size_t(160);
+    }();
+#ifdef __SWITCH__
+    const bool reserveHit = heap_never_used_mib() < reserveMib + (size >> 20);
+#else
+    const bool reserveHit = false;
+#endif
+    void* storage = g_chunks.size() < maxChunks && !reserveHit ? aligned_alloc(DK_MEMBLOCK_ALIGNMENT, size) : nullptr;
     if (!storage) {
         static int logged = 0;
         if (logged++ < 20)
             LOG("[dk] image heap: no memory for chunk %zu (%u KiB)%s", g_chunks.size(), size >> 10,
-                g_chunks.size() >= maxChunks ? " (WWHD_DK_IMAGE_CHUNKS_MAX)" : "");
+                g_chunks.size() >= maxChunks ? " (WWHD_DK_IMAGE_CHUNKS_MAX)"
+                : reserveHit                 ? " (the heap's reserve, WWHD_DK_HEAP_RESERVE_MB)"
+                                             : "");
         return false;
     }
     char what[64];
