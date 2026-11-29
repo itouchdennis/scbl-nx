@@ -674,7 +674,7 @@ void keep_dsp_channels() {
 void frame_thread() {
     Cpu* c = threads::make_service_cpu("AX frame", 0x20000);
     host::set_thread_name("AX frame");
-    threads::set_service_core(0);  // the game's audio threads live on core 0
+    threads::set_service_core(2);  // (scbl-nx) Blacklist's audio (Dare) lives on core 2; Wind Waker's on core 0
     auto next = std::chrono::steady_clock::now();
     while (g_running) {
         // pace frames by the device: run slightly faster/slower to keep the target queued (up to 15%

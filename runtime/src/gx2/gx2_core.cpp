@@ -761,11 +761,19 @@ static bool stage_regs(Staging& s, uint32 first, const uint32* values, uint32 co
     return false;
 }
 
-static void start_render_thread() {
+static std::atomic<bool> g_render_started{false};
+static void start_render_thread_slow();
+// (scbl-nx) at every command: a relaxed flag instead of std::call_once (pthread_once on the Switch, ~1.5% of the
+// game's rendering thread)
+static inline void start_render_thread() {
+    if (__builtin_expect(!g_render_started.load(std::memory_order_acquire), 0)) start_render_thread_slow();
+}
+static void start_render_thread_slow() {
     static std::once_flag once;
     std::call_once(once, [] {
         host::start_thread([] { exception_report::boundary("GX2 render thread", render_thread_main); }, 8 << 20);
     });
+    g_render_started.store(true, std::memory_order_release);
 }
 static void enqueue(Op op, const uint32* payload, uint32 n) {
     start_render_thread();

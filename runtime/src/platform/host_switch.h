@@ -56,7 +56,13 @@ inline void raise_thread_priority() {
 #ifdef __SWITCH__
  svcSetThreadPriority(threadGetCurHandle(),0x2C);
  // these run above the guest threads: off the main thread's core (WWHD_CORE_LAYOUT)
- if (core_layout_on()) set_thread_cores(0, 0x5);
+ if (core_layout_on()) {
+  // (scbl-nx) with the fourth core (a forwarder): cores 2 and 3, off core 0, where the game's rendering thread
+  // (emulated core 0) lost ~18% of its time to these in fights (2026-11-29)
+  u64 mask = 0;
+  if (R_SUCCEEDED(svcGetInfo(&mask, InfoType_CoreMask, CUR_PROCESS_HANDLE, 0)) && (mask & 0x8)) set_thread_cores(2, 0xC);
+  else set_thread_cores(0, 0x5);
+ }
 #endif
 }
 // A detached host thread. Horizon commits a small default stack for std::thread, so threads that run
