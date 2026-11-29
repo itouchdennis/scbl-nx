@@ -296,7 +296,14 @@ void process_voices() {
             for (int i = 0; i < kSamples; i++) g_sfx_energy += std::fabs(buf[i] / 256.0f) * tv;
         }
         auto& drc = g_drc.mix[&v - g_voices];
-        const bool pad_only = audio::gamepad_only_voice(v.tv, drc);
+        // (scbl-nx) and a voice whose dry sound (the main bus) goes to the GamePad alone while the TV gets only its
+        // reverb: Sam's German lines (a faint echo was all that was left of them)
+        auto main_bus = [](const auto& mix, int channels) {
+            for (int ch = 0; ch < channels; ch++)
+                if (mix[ch][0].vol || mix[ch][0].delta) return true;
+            return false;
+        };
+        const bool pad_only = audio::gamepad_only_voice(v.tv, drc) || (!main_bus(v.tv, kTvChannels) && main_bus(drc, 2));
         if (pad_only) {
             // Copy the ramp: the real device mix below advances it exactly once.
             // Menu effects use the dry main L/R bus; do not replay stream final-mix callbacks.
