@@ -13,6 +13,11 @@
 #include <cstdlib>
 
 #include "runtime.h"
+#include "platform/host.h"
+#ifdef __SWITCH__
+#include <switch.h>
+#endif
+#include <atomic>
 
 extern "C" {
 void __gcov_dump(void);
@@ -29,18 +34,36 @@ std::chrono::steady_clock::time_point g_last = std::chrono::steady_clock::now();
 
 bool training() { return true; }
 
-void dump(const char* why) {
+namespace {
+std::atomic<bool> g_busy{false};
+const char* g_why = "";
+// writing ~600 files to the SD card takes a minute or more: on the render thread it froze the game (2026-11-29), so
+// it runs on a thread of its own at a low priority while the game goes on (a few counts of the meantime may be lost)
+void dump_thread() {
+#ifdef __SWITCH__
+    svcSetThreadPriority(CUR_THREAD_HANDLE, 0x3B);
+#endif
     // the folder libgcov writes into must exist (its own mkdir does not cope with the "sdmc:" device)
     setenv("GCOV_PREFIX", kPrefix, 1);
     setenv("GCOV_PREFIX_STRIP", "0", 1);
     mkdir(kDir, 0777);
     const auto t0 = std::chrono::steady_clock::now();
+    LOG("[pgo] writing the counters to %s (%s) ...", kDir, g_why);
     __gcov_dump();
     __gcov_reset();
-    g_last = std::chrono::steady_clock::now();
     ++g_dumps;
-    LOG("[pgo] counters written to %s (%s, dump %d of this session, %.1f s)", kDir, why, g_dumps,
-        std::chrono::duration<double>(g_last - t0).count());
+    LOG("[pgo] counters written to %s (%s, dump %d of this session, %.1f s)", kDir, g_why, g_dumps,
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+    g_last = std::chrono::steady_clock::now();
+    g_busy.store(false);
+}
+}  // namespace
+
+void dump(const char* why) {
+    if (g_busy.exchange(true)) return;
+    g_why = why;
+    g_last = std::chrono::steady_clock::now();
+    host::start_thread(dump_thread, 256 << 10);
 }
 
 void tick() {
