@@ -104,6 +104,10 @@ SCBL_FPS=60
 
 `WWHD_LANGUAGE`: the game's language (1 English, 2 French, 3 German, 4 Italian, 5 Spanish, 8 Dutch, ...; default: the
 Switch's). `SCBL_FPS=60` lets the game run above its own 30 fps cap where the console keeps up (default 30).
+`SCBL_SHOW_FPS=1` shows the frame rate in the top-left corner (`2`: also the render thread's and the GPU's load; default
+off). For bug reports: `SCBL_STATS=1` writes statistics to the log every 5 seconds, and with `SCBL_PROFILE=20` pressing
+both sticks in (L3+R3) for a second records a 20-second CPU profile into `logs/` (without it: two frames traced and
+their pictures captured into `captures/`). All of these are off by default.
 
 ## Build for Linux (development)
 

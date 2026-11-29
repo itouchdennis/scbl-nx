@@ -2,7 +2,7 @@
 //
 // The game code and the runtime are instrumented (-fprofile-generate=/pgo); libgcov keeps the counters in memory.
 // pgo::dump() writes them to sdmc:/switch/scbl/pgo/*.gcda, adding to what an earlier dump left there (libgcov merges),
-// and zeroes them, so nothing is counted twice. Called at L+R+ZL+ZR and every SCBL_PGO_AUTO seconds (300; 0: off)
+// and zeroes them, so nothing is counted twice. Called at L3+R3 (both sticks pressed, 1 s) and every SCBL_PGO_AUTO seconds (300; 0: off)
 // from the render thread (gfx/deko/backend.cpp).
 #include "scbl/pgo_scbl.h"
 

@@ -57,7 +57,7 @@ macro(scbl_switch_executable)
 endmacro()
 
 # (scbl-nx) profile-guided optimisation (docs/pgo.md describes SwitchWakerHD's; this is the simpler one of this port):
-#   SCBL_PGO=GEN  the game code and the runtime are instrumented; L+R+ZL+ZR (and every SCBL_PGO_AUTO seconds, 300)
+#   SCBL_PGO=GEN  the game code and the runtime are instrumented; L3+R3 (and every SCBL_PGO_AUTO seconds, 300)
 #                 writes the counters to sdmc:/switch/scbl/pgo/*.gcda (runtime/src/scbl/pgo_scbl.cpp). Slow; training only.
 #   SCBL_PGO=USE  compiled with the .gcda files in SCBL_PGO_DIR (copied from the SD card).
 # The .gcda names are the objects' paths relative to the build folder (-fprofile-prefix-path): train and use in two

@@ -1,6 +1,6 @@
 // scbl-nx: answers for the parts of SwitchWakerHD's Switch host this port does not build: Wind Waker's settings
 // menu and overlay, Prepare graphics and background shaders, the debug server, the performance test,
-// lockstep runs, mods, motion and rumble. (The thread sampler is built: L+R+ZL+ZR with SCBL_PROFILE.) Each answers as "off" (filled from the linker's list).
+// lockstep runs, mods, motion and rumble. (The thread sampler is built: L3+R3 with SCBL_PROFILE.) Each answers as "off" (filled from the linker's list).
 #include <cstddef>
 #include <cstdint>
 #include <vector>

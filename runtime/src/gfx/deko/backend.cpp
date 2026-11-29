@@ -410,6 +410,7 @@ int overlay_mode() {
     int mode = g_fpsMode.load(std::memory_order_relaxed);
     if (mode < 0) {
         const char* e = getenv("WWHD_FPS");
+        if (!(e && *e)) e = getenv("SCBL_SHOW_FPS");  // (scbl-nx) the same: 1 the frame rate, 2 also the loads
         mode = e && *e ? atoi(e) : 0;  // off for players; the Switch tab or WWHD_FPS turn it on
         int expected = -1;
         if (!g_fpsMode.compare_exchange_strong(expected, mode)) mode = expected;
@@ -812,7 +813,7 @@ struct GpuPasses {
     void setup() {
         ready = true;
         const char* e = getenv("WWHD_DK_GPU_PASSES");
-        on = !(e && *e == '0') || dynamic_res_requested();  // dynamic resolution steps up by the sampled idle time
+        on = (e && *e && *e != '0') || dynamic_res_requested();  // (scbl-nx) off unless asked (WWHD_DK_GPU_PASSES=1)  // dynamic resolution steps up by the sampled idle time
         LOG("[dk] GPU passes: %s", on ? "timestamps every 30th frame ('[dk] GPU passes' every 5 s; WWHD_DK_GPU_PASSES=0 "
                                         "turns them off unless dynamic resolution is on)"
                                       : "off (WWHD_DK_GPU_PASSES=0)");
@@ -1002,6 +1003,16 @@ std::string core_report() {
 uint64_t g_hitches = 0;      // frames over 55 ms (check_hitch)
 Renderer::Perf g_hitchBase;  // R.perf after the previous present
 
+// (scbl-nx) the statistics lines (every 5 s, and the slow frames') only with SCBL_STATS=1 in env.txt: off for players
+static bool stats_logging() {
+    static const bool on = [] {
+        const char* e = getenv("SCBL_STATS");
+        return e && *e && *e != '0';
+    }();
+    return on;
+}
+#define STATLOG(...) do { if (stats_logging()) LOG(__VA_ARGS__); } while (0)
+
 void frame_stats() {
     static uint64_t lastFrame = 0, lastWait = 0, lastTicks = 0, lastUnderrun = 0, lastFsCalls = 0, lastFsNs = 0;
     static Renderer::Counts last;
@@ -1023,7 +1034,7 @@ void frame_stats() {
     uint64_t fsCalls, fsNs, underrun, dropped;
     fs_stats(fsCalls, fsNs);
     audio::stats(underrun, dropped);
-    LOG("[dk] %.1f fps; GX2 per frame: %.0f draws, %.0f clears, %.0f surface copies, %.0f scan "
+    STATLOG("[dk] %.1f fps; GX2 per frame: %.0f draws, %.0f clears, %.0f surface copies, %.0f scan "
         "copies, %.0f invalidates, %.0f flushes, %.0f waits; render thread busy %.0f ms/s (CPU %.0f ms/s), present %.0f "
         "ms/s (frame fence %.0f, swapchain image %.0f, submit %.0f; window %ux%u, %llu resizes); GPU behind at %.0f%% of presents; command memory "
         "per frame %.0f KiB (max %llu KiB, %llu frames over the %u MiB slice); stream %.1f KiB/frame (%llu full); "
@@ -1052,7 +1063,7 @@ void frame_stats() {
         auto pct = [](uint64_t a, uint64_t b) { return b ? 100.0 * double(a) / double(b) : 0.0; };
         auto kib = [&](uint64_t bytes) { return perFrame(bytes) / 1024.0; };
         const uint64_t lookups = executed + k.noFetchShader + k.shaderPending + k.shaderFailed;
-        LOG("[dk] draws per frame: %.0f executed; skipped %.1f shader pending, %.1f shader failed, %.1f no fetch shader, "
+        STATLOG("[dk] draws per frame: %.0f executed; skipped %.1f shader pending, %.1f shader failed, %.1f no fetch shader, "
             "%.1f no target, %.1f empty scissor, %.1f stream full, %.1f unsupported, %.1f GamePad, %.1f TV; us per draw: total %.1f "
             "= lookup %.1f + indices %.1f + resources %.1f + state %.1f + submit %.1f; memo %.0f%% combos %.0f%% texture "
             "cache %.0f%% of %.0f lookups/frame; KiB/frame: vertices %.0f, indices %.0f, uniforms %.0f, stream %.0f "
@@ -1067,7 +1078,7 @@ void frame_stats() {
         log_resource_stats(executed, frames);
         log_lookup_stats(frames);
         const ShaderStats sh = shader_stats_take();
-        LOG("[dk] shaders: %llu translated, %llu DKSH in RAM, %llu from cache files, %llu queued, %llu compiled (%.0f ms in "
+        STATLOG("[dk] shaders: %llu translated, %llu DKSH in RAM, %llu from cache files, %llu queued, %llu compiled (%.0f ms in "
             "uam), %llu failed, %llu pending now, %llu draws skipped for them; loads %.1f ms, render thread %.1f ms/s "
             "(%llu loads), code %llu KiB",
             (unsigned long long)sh.translations, (unsigned long long)sh.memoryHits, (unsigned long long)sh.cacheHits,
@@ -1077,7 +1088,7 @@ void frame_stats() {
         const DescriptorStats ds = descriptor_stats_take();
         size_t surfBytes = 0, targetBytes = 0, surfCount = 0;
         surface_memory(surfBytes, targetBytes, surfCount);
-        LOG("[dk] surfaces: %zu (%zu MiB, render targets %zu MiB); uploads %.1f/frame (%.0f KiB/frame, %.1f ms/s); clears "
+        STATLOG("[dk] surfaces: %zu (%zu MiB, render targets %zu MiB); uploads %.1f/frame (%.0f KiB/frame, %.1f ms/s); clears "
             "%.1f ms/s, copies %.1f ms/s (%llu, %llu on the CPU), invalidates %.1f ms/s, scans %.1f ms/s (%llu blits), "
             "feedback copies %llu, rescales %llu; descriptors: %u images, %u samplers in use, %llu + %llu written, sampler "
             "cache %llu hits %llu evictions; hitches %llu",
@@ -1087,7 +1098,7 @@ void frame_stats() {
             (unsigned long long)p.rescales, ds.imagesUsed, ds.samplersUsed, (unsigned long long)ds.imageWrites,
             (unsigned long long)ds.samplerWrites, (unsigned long long)ds.samplerHits,
             (unsigned long long)ds.samplerEvictions, (unsigned long long)g_hitches);
-        LOG("[dk] internal resolution %.2f (requested %.2f; dynamic %s); %llu render targets resampled, %llu from kept "
+        STATLOG("[dk] internal resolution %.2f (requested %.2f; dynamic %s); %llu render targets resampled, %llu from kept "
             "images (%zu MiB kept); HUD at full resolution in %.0f%% of frames; FXAA %s, in %.0f%% of frames (at the "
             "game's HUD start in %.0f%%, at the frame's end in %.0f%%%s)",
             double(res_scale()), double(requested_res_scale()), dynamicRes.on ? "on" : "off", (unsigned long long)p.rescales,
@@ -1101,7 +1112,7 @@ void frame_stats() {
             // "malloc" asks for it (memory_tour.py); the line keeps the heap's top (O(1))
             const ShaderMemory sm = shader_memory();
             const ImageHeapFigures ih = image_heap_figures();
-            LOG("[mem] heap never used %zu MiB; shader variants %zu (%zu freed), GLSL %zu, "
+            STATLOG("[mem] heap never used %zu MiB; shader variants %zu (%zu freed), GLSL %zu, "
                 "programs %zu, translation records %zu (%zu KiB); surfaces %zu (with evicted ones); image heap %llu "
                 "chunks, %llu MiB, %.1f MiB free, largest free %.1f MiB",
                 heap_never_used_mib(), sm.variants, sm.evicted, sm.codes,
@@ -1111,19 +1122,19 @@ void frame_stats() {
         }
         R.perf = {};  // (swap() takes the hitch base after present)
     }
-    LOG("[dk] pacing: %s", frame_pacing::report().c_str());  // (this fork, #23)
-    if (std::string passes = gpuPasses.report(); !passes.empty()) LOG("[dk] GPU passes: %s", passes.c_str());
-    if (std::string sync = sync_report(frames); !sync.empty()) LOG("[dk] GPU sync %s", sync.c_str());
+    STATLOG("[dk] pacing: %s", frame_pacing::report().c_str());  // (this fork, #23)
+    if (std::string passes = gpuPasses.report(); !passes.empty()) STATLOG("[dk] GPU passes: %s", passes.c_str());
+    if (std::string sync = sync_report(frames); !sync.empty()) STATLOG("[dk] GPU sync %s", sync.c_str());
     {  // (issue #145) the vertex copies on the copy thread
         const AsyncCopyStats a = async_copy_stats_take();
         if (a.jobs)
-            LOG("[dk] async copies per frame: %.0f (%.0f KiB), %.1f made by the render thread at %.1f finishes (%.2f ms), "
+            STATLOG("[dk] async copies per frame: %.0f (%.0f KiB), %.1f made by the render thread at %.1f finishes (%.2f ms), "
                 "%.1f wake-ups", perFrame(a.jobs), perFrame(a.bytes) / 1024.0, perFrame(a.helped), perFrame(a.finishes),
                 perFrame(a.waitNs) / 1e6, perFrame(a.wakes));
     }
-    if (std::string clocks = clock_report(); !clocks.empty()) LOG("[dk] clocks: %s", clocks.c_str());
+    if (std::string clocks = clock_report(); !clocks.empty()) STATLOG("[dk] clocks: %s", clocks.c_str());
     if (std::string cores = core_report(); !cores.empty())
-        LOG("[cpu] cores busy (since the last report): %s; the game's main thread has core 1, the render thread "
+        STATLOG("[cpu] cores busy (since the last report): %s; the game's main thread has core 1, the render thread "
             "core 2 (or 0)", cores.c_str());
     overlayStats.renderBusy = busy;
     overlayStats.gpuBusyPct = behindPct;
@@ -1478,7 +1489,7 @@ void check_hitch(uint64_t now) {
             const Renderer::Perf& b = g_hitchBase;
             auto ms = [](uint64_t ns) { return double(ns) / 1e6; };
             const double frameMs = ms(now - lastSwap);
-            LOG("[hitch] frame %llu took %.0f ms: render thread busy %.0f ms, %llu draws (%.0f ms; %llu skipped), "
+            STATLOG("[hitch] frame %llu took %.0f ms: render thread busy %.0f ms, %llu draws (%.0f ms; %llu skipped), "
                 "shaders %.1f ms (%llu DKSH loads), texture uploads %llu (%.1f ms), clears/copies/invalidates/scans "
                 "%.1f ms, submits %llu (%.1f ms), present %.1f ms",
                 (unsigned long long)R.frame, frameMs, frameMs - ms(renderWait - lastRenderWait),
@@ -1506,7 +1517,7 @@ void swap() {
     g_times.presentNs += now_ns() - start;
     g_hitchBase = R.perf;
     R.completed = std::atomic_ref<uint64_t>(R.frame).fetch_add(1) + 1;
-    // (scbl-nx) the frame after a captured one too (L+R+ZL+ZR: a picture that alternates between frames)
+    // (scbl-nx) the frame after a captured one too (L3+R3: a picture that alternates between frames)
     if (g_captureSecond && g_captureFrame && R.frame == g_captureFrame) {
         g_captureSecond = false;
         g_captureRequested = true;
@@ -1525,12 +1536,14 @@ void swap() {
     // or L + R + ZL + ZR held for half a second (no FTP while the game runs); again only 5 seconds later
     static uint64_t traceUntil = 0, comboSince = 0, comboLast = 0;
     {
-        const uint32_t all = 0x0080 | 0x0040 | 0x0020 | 0x0010;  // VPAD ZL, ZR, L, R (scbl/pad.h)
+        // (scbl-nx) both sticks pressed in (VPAD stick L and R, scbl/pad.h), held 1 s (L+R+ZL+ZR aims and throws in
+        // the game: a gadget's throw then hung it)
+        const uint32_t all = 0x00040000 | 0x00020000;
         const bool held = (input::read().buttons & all) == all;
         const uint64_t now = now_ns();
         if (!held) comboSince = 0;
         else if (!comboSince) comboSince = now;
-        const bool combo = held && now - comboSince >= 500'000'000ull && now - comboLast >= 5'000'000'000ull;
+        const bool combo = held && now - comboSince >= 1'000'000'000ull && now - comboLast >= 5'000'000'000ull;
         // SCBL_PROFILE=<seconds>: the combo samples the frame threads instead (logs/prof_<n>.samples,
         // tools/switch/main_profile.py with this build's scbl.elf)
         static const double profileSeconds = [] {
@@ -1540,11 +1553,11 @@ void swap() {
         pgo::tick();  // (scbl-nx) a training build's automatic dump
         if (combo && pgo::training()) {
             comboLast = now;
-            pgo::dump("L+R+ZL+ZR");
+            pgo::dump("L3+R3");
         } else if (combo && profileSeconds > 0) {
             comboLast = now;
             const std::string why = thread_sampler::start(profileSeconds);
-            LOG("[profile] L+R+ZL+ZR: %s", why.empty() ? "started" : why.c_str());
+            LOG("[profile] L3+R3: %s", why.empty() ? "started" : why.c_str());
             threads::evtrace_start(3.0);  // (the first 3 s: who waits for whom, logs/events_<n>.txt)
         } else if (combo || (R.frame % 30 == 0 && access("trace.now", F_OK) == 0)) {
             if (combo) comboLast = now;
@@ -1552,7 +1565,7 @@ void swap() {
             traceUntil = R.frame + 2;
             g_captureRequested = true;  // and both captured: every render target and sampled texture as PNG files
             g_captureSecond = true;
-            LOG("[dk] %s: frames %llu and %llu traced and captured", combo ? "L+R+ZL+ZR" : "trace.now",
+            LOG("[dk] %s: frames %llu and %llu traced and captured", combo ? "L3+R3" : "trace.now",
                 (unsigned long long)R.frame + 1, (unsigned long long)R.frame + 2);
         }
     }
