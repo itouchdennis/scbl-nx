@@ -532,6 +532,7 @@ static void set_active_snapshot(submitted::Snapshot* s) {  // render thread
 // Like the real GPU, command execution runs asynchronously to the game: GX2 calls append to a
 // queue that a render thread turns into Metal work. WWHD_NO_RENDER_THREAD=1 executes inline.
 static const bool g_render_thread = getenv("WWHD_NO_RENDER_THREAD") == nullptr;
+bool g_flush_forced = false;  // (scbl-nx) render thread: the OP_FLUSH being executed must reach the GPU now
 static std::mutex g_q_mutex;
 static std::condition_variable g_q_cv, g_q_done_cv;
 static std::vector<uint32> g_q_pending, g_q_work;
@@ -1175,7 +1176,11 @@ static void execute_op(Op op, const uint32* p, uint32 n) {
     case OP_EXPAND_COLOR: case OP_EXPAND_DEPTH: break;  // MSAA/HiZ decompression: nothing to do on the host
     case OP_QUERY: occlusion::render_op(p[0], p[1], p[2]); break;
     case OP_PEEK_Z: render::peek_z(p, n); break;  // answered (gfx::depth_peek) when its copy completes
-    case OP_FLUSH: render::guest_flush(); break;  // Vulkan: asynchronous submission
+    case OP_FLUSH:  // Vulkan: asynchronous submission
+        g_flush_forced = n && p[0];  // (scbl-nx) a flush the game waits on (a query's result): sent whatever its size
+        render::guest_flush();
+        g_flush_forced = false;
+        break;
     case OP_DRAW_DONE:
         // The Vulkan renderer writes GPU results back to guest memory only for linear surfaces (guest data is copied
         // into fenced upload slices when work is recorded), so GX2DrawDone needs this op executed
@@ -2216,14 +2221,14 @@ HLE(gx2, GX2QueryGetOcclusionResult) {  // (query, u64* samples) -> whether the 
     if (occlusion::supported() && !occlusion::guest_result(arg(c, 0), samples, &first)) {
         // not there yet: a game that waits for it (Blacklist's IDirect3DQuery9::GetData spins, invalidating the
         // query memory each time) gets its recorded work sent to the GPU once, and gives the render thread time
-        if (first) emit_host(OP_FLUSH, {});
+        if (first) emit_host(OP_FLUSH, {1});
         // (scbl-nx) a thread that stages its commands (the presenting one, core 1's) hands the invalidates of its
         // polls over at once: the render thread collects the GPU's results at them. Left in the staging buffer the
         // results came only when the poll gave up (Paladin: ~1 fps, 2026-11-28), and a flush now and then sends work
         // recorded since
         else {
             static thread_local uint32_t misses = 0;
-            if ((++misses & 63) == 0) emit_host(OP_FLUSH, {});
+            if ((++misses & 63) == 0) emit_host(OP_FLUSH, {1});
             else publish_staged();
         }
         static const bool stats = getenv("WWHD_SYNC_STATS") != nullptr;

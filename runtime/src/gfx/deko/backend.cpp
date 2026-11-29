@@ -48,6 +48,7 @@ extern "C" char* fake_heap_end;  // libnx: the end of the heap malloc grows into
 #include "platform/input_switch.h"
 #include "platform/settings_switch.h"
 #include "runtime.h"
+namespace gx2 { extern bool g_flush_forced; }  // (gx2_core.cpp)
 #include "lockstep.h"  // (this fork, #67)
 
 // the renderer's own shaders, compiled by uam at build time (CMakeLists.txt, gfx/deko/shaders)
@@ -1054,14 +1055,14 @@ void frame_stats() {
             "%.1f no target, %.1f empty scissor, %.1f stream full, %.1f unsupported, %.1f GamePad, %.1f TV; us per draw: total %.1f "
             "= lookup %.1f + indices %.1f + resources %.1f + state %.1f + submit %.1f; memo %.0f%% combos %.0f%% texture "
             "cache %.0f%% of %.0f lookups/frame; KiB/frame: vertices %.0f, indices %.0f, uniforms %.0f, stream %.0f "
-            "(%.0f reused, copy %.1f ms/s); submits %.1f/frame (%.1f for draws, %.1f ms/s); GamePad draws %.1f/frame",
+            "(%.0f reused, copy %.1f ms/s); submits %.1f/frame (%.1f for draws, %.1f ms/s; %.1f flushes deferred); GamePad draws %.1f/frame",
             perFrame(executed), perFrame(k.shaderPending), perFrame(k.shaderFailed), perFrame(k.noFetchShader),
             perFrame(k.noTarget), perFrame(k.scissorEmpty), perFrame(k.streamFull), perFrame(k.unsupported),
             perFrame(p.gamepadSkipped), perFrame(p.tvSkipped), us(p.drawNs), us(p.lookupNs), us(p.indexNs), us(p.resourceNs), us(p.stateNs),
             us(p.submitNs), pct(p.memoHits, lookups), pct(p.comboHits, lookups), pct(p.textureCacheHits, p.textureLookups),
             perFrame(p.textureLookups), kib(p.vertexBytes), kib(p.indexBytes), kib(p.uboBytes), kib(p.streamBytes),
             kib(p.reusedBytes), ms(p.copyNs), perFrame(p.flushes), perFrame(p.midFrameSubmits), ms(p.flushNs),
-            perFrame(p.gamepadDraws));
+            perFrame(p.flushesDeferred), perFrame(p.gamepadDraws));
         log_resource_stats(executed, frames);
         log_lookup_stats(frames);
         const ShaderStats sh = shader_stats_take();
@@ -1881,6 +1882,22 @@ const Backend& deko3d_backend() {
             R.counts.flushes++;
             guarded("flush", [] {
                 gfxdk::guest_writeback_async();  // (scbl-nx) results the CPU reads after its fence: copied out now
+                // (scbl-nx) Blacklist flushes ~100 times a frame, often after a draw or two: each submit cost ~40 us on
+                // the render thread (~4 ms a frame). A flush sends the commands when 48 draws or 1 ms of recording
+                // have gathered since the last submit, or when the game waits for its result (a query; waits,
+                // presents and CPU-read surfaces submit on their own). WWHD_DK_FLUSH_DRAWS=0: every flush, as before
+                static const uint64_t minDraws = [] {
+                    const char* e = getenv("WWHD_DK_FLUSH_DRAWS");
+                    return e && *e ? strtoull(e, nullptr, 10) : 48ull;
+                }();
+                static uint64_t lastDraws = 0, lastNs = 0;
+                const uint64_t now = gfxdk::now_ns();
+                if (minDraws && !gx2::g_flush_forced && R.drawCount - lastDraws < minDraws && now - lastNs < 1'000'000) {
+                    R.perf.flushesDeferred++;
+                    return;
+                }
+                lastDraws = R.drawCount;
+                lastNs = now;
                 gfxdk::submit_commands("GX2Flush");
             });
             gfxdk::occlusion_poll();
