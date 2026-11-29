@@ -25,6 +25,21 @@ renderer it builds on. Licensed under the MPL-2.0 (see [LICENSE](LICENSE)).
 
 ## Build the NRO
 
+### The easy way: Docker
+
+Needs only Docker (on Windows: Docker Desktop). The builder image holds the toolchain and this repository, no game data;
+your game stays on your computer.
+
+```sh
+./build-nro-docker.sh "/path/to/your game.wux"      # with game.key and common.key beside it (or WIIU_COMMON_KEY)
+./build-nro-docker.sh "/path/to/your extracted game" # a folder with code/, content/, meta/
+```
+
+On Windows double-click `build-nro-windows.bat` (or drop the image or folder onto it). The SD card folder is made in
+`out/switch/scbl/` (the NRO and the game files). The first run takes 30-60 minutes; later runs are quicker.
+
+### By hand
+
 ```sh
 git clone https://github.com/itouchdennis/scbl-nx && cd scbl-nx
 

@@ -1,0 +1,23 @@
+# Only the sources go into the builder image: no git history, no builds, no game data and no recompiled code
+.git
+.github
+build/
+out/
+game/
+switch_sd/
+**/*.rpx
+**/*.rpl
+**/*.wux
+**/*.wud
+**/*.wua
+**/*.key
+**/*.tik
+**/*.tmd
+**/*.sav
+**/*.nro
+**/*.nacp
+**/*.elf
+**/*.gcda
+**/logs/
+**/captures/
+**/*.log
