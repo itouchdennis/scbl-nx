@@ -48,6 +48,7 @@ extern "C" char* fake_heap_end;  // libnx: the end of the heap malloc grows into
 #include "platform/input_switch.h"
 #include "platform/settings_switch.h"
 #include "runtime.h"
+#include "scbl/pgo_scbl.h"
 namespace gx2 { extern bool g_flush_forced; }  // (gx2_core.cpp)
 #include "lockstep.h"  // (this fork, #67)
 
@@ -1536,7 +1537,11 @@ void swap() {
             const char* e = getenv("SCBL_PROFILE");
             return e ? atof(e) : 0.0;
         }();
-        if (combo && profileSeconds > 0) {
+        pgo::tick();  // (scbl-nx) a training build's automatic dump
+        if (combo && pgo::training()) {
+            comboLast = now;
+            pgo::dump("L+R+ZL+ZR");
+        } else if (combo && profileSeconds > 0) {
             comboLast = now;
             const std::string why = thread_sampler::start(profileSeconds);
             LOG("[profile] L+R+ZL+ZR: %s", why.empty() ? "started" : why.c_str());

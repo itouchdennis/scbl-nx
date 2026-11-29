@@ -7,7 +7,7 @@
 macro(scbl_switch_sources)
   # desktop-only sources of the common list
   list(FILTER RUNTIME_SOURCES EXCLUDE REGEX "(wayland_startup|stubs_vulkan)\\.cpp$")
-  list(APPEND RUNTIME_SOURCES ${R}/scbl/stubs_switch.cpp ${R}/scbl/crash_switch.cpp)
+  list(APPEND RUNTIME_SOURCES ${R}/scbl/stubs_switch.cpp ${R}/scbl/crash_switch.cpp ${R}/scbl/pgo_scbl.cpp)
   # the decompiler's OpenGL mode (deko3d translates its GLSL with uam, docs/deko3d-plan.md)
   target_compile_definitions(cemu_latte PUBLIC ENABLE_OPENGL=1)
   file(GLOB DEKO3D_SOURCES CONFIGURE_DEPENDS ${R}/gfx/deko/*.cpp)
@@ -48,4 +48,38 @@ macro(scbl_switch_executable)
   nx_generate_nacp(${CMAKE_CURRENT_BINARY_DIR}/scbl.nacp NAME "Splinter Cell Blacklist" AUTHOR "scbl-nx"
                    VERSION "${PROJECT_VERSION}")
   nx_create_nro(scbl NACP ${CMAKE_CURRENT_BINARY_DIR}/scbl.nacp)
+endmacro()
+
+# (scbl-nx) profile-guided optimisation (docs/pgo.md describes SwitchWakerHD's; this is the simpler one of this port):
+#   SCBL_PGO=GEN  the game code and the runtime are instrumented; L+R+ZL+ZR (and every SCBL_PGO_AUTO seconds, 300)
+#                 writes the counters to sdmc:/switch/scbl/pgo/*.gcda (runtime/src/scbl/pgo_scbl.cpp). Slow; training only.
+#   SCBL_PGO=USE  compiled with the .gcda files in SCBL_PGO_DIR (copied from the SD card).
+# The .gcda names are the objects' paths relative to the build folder (-fprofile-prefix-path): train and use in two
+# folders of build/ (build/switch-pgo-gen, build/switch-pgo-use) from the same generated code.
+set(SCBL_PGO "OFF" CACHE STRING "Switch: profile-guided optimisation: OFF, GEN or USE")
+set(SCBL_PGO_DIR "${CMAKE_SOURCE_DIR}/build/pgo" CACHE PATH "SCBL_PGO=USE: the .gcda files from sdmc:/switch/scbl/pgo")
+macro(scbl_switch_pgo)
+  if(SCBL_PGO STREQUAL "GEN")
+    # not atomic (three cores, a few lost increments change no layout); no value profiling: its counters are
+    # thread-local and libgcov reads tpidr_el0, which Horizon leaves 0 (SwitchWakerHD's docs/pgo.md)
+    set(_pgo -fprofile-prefix-path=${CMAKE_BINARY_DIR} -fprofile-generate=/pgo -fprofile-update=single -fno-profile-values)
+    target_compile_options(gamecode PRIVATE ${_pgo})
+    target_compile_options(scbl PRIVATE ${_pgo})
+    target_compile_definitions(scbl PRIVATE SCBL_PGO_GEN=1)
+    target_link_options(scbl PRIVATE -fprofile-generate)
+    message(STATUS "SCBL_PGO=GEN: instrumented training build")
+  elseif(SCBL_PGO STREQUAL "USE")
+    if(NOT IS_DIRECTORY "${SCBL_PGO_DIR}")
+      message(FATAL_ERROR "SCBL_PGO=USE: ${SCBL_PGO_DIR} is not a folder (copy sdmc:/switch/scbl/pgo there)")
+    endif()
+    # GCC's -fprofile-use defaults unroll, peel and tail-duplicate (+29% hot code in SwitchWakerHD): off
+    set(_pgo -fprofile-prefix-path=${CMAKE_BINARY_DIR} -fprofile-use=${SCBL_PGO_DIR} -fprofile-correction
+             -fprofile-partial-training -Wno-missing-profile -Wno-coverage-mismatch -fno-tracer -fno-unroll-loops
+             -fno-peel-loops)
+    target_compile_options(gamecode PRIVATE ${_pgo})
+    target_compile_options(scbl PRIVATE ${_pgo})
+    message(STATUS "SCBL_PGO=USE: profile ${SCBL_PGO_DIR}")
+  elseif(NOT SCBL_PGO STREQUAL "OFF")
+    message(FATAL_ERROR "SCBL_PGO must be OFF, GEN or USE")
+  endif()
 endmacro()

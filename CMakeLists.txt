@@ -85,6 +85,7 @@ if(NOT SCBL_SWITCH)
 endif()
 if(SCBL_SWITCH)
   scbl_switch_executable()
+  scbl_switch_pgo()
 elseif(NOT SCBL_RENDERER STREQUAL "null")
   # VK_NO_PROTOTYPES: the renderer loads every Vulkan function at run time (gfx/vulkan/loader.h); SDL loads the loader
   target_compile_definitions(scbl PRIVATE WWHD_HAS_VULKAN=1 VK_NO_PROTOTYPES WWHD_SDL_HOST=1)
