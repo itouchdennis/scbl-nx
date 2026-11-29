@@ -91,23 +91,28 @@ Overlays that show a game's frame rate through SaltyNX (Status Monitor, Horizon 
 The first start of each area compiles its shaders (some textures stay black for a moment); they are kept in
 `shadercache_dksh_local.bin`, so later starts are faster.
 
-### Logs and options
+### Options (env.txt)
 
-Each start writes a log to `sdmc:/switch/scbl/logs/`. Options for testing go into `sdmc:/switch/scbl/env.txt`, one
-`NAME=value` per line (read at start), for example:
+Options go into the text file **`sdmc:/switch/scbl/env.txt`** on the SD card (create it if it is not there): one
+`NAME=value` per line, read at every start. For example:
 
 ```
-WWHD_DYNAMIC_RES=0
 WWHD_LANGUAGE=3
-SCBL_FPS=60
+SCBL_SHOW_FPS=1
+WWHD_DYNAMIC_RES=0
 ```
 
-`WWHD_LANGUAGE`: the game's language (1 English, 2 French, 3 German, 4 Italian, 5 Spanish, 8 Dutch, ...; default: the
-Switch's). `SCBL_FPS=60` lets the game run above its own 30 fps cap where the console keeps up (default 30).
-`SCBL_SHOW_FPS=1` shows the frame rate in the top-left corner (`2`: also the render thread's and the GPU's load; default
-off). For bug reports: `SCBL_STATS=1` writes statistics to the log every 5 seconds, and with `SCBL_PROFILE=20` pressing
-both sticks in (L3+R3) for a second records a 20-second CPU profile into `logs/` (without it: two frames traced and
-their pictures captured into `captures/`). All of these are off by default.
+| Option | Values | Default | What it does |
+|---|---|---|---|
+| `WWHD_LANGUAGE` | `1` English, `2` French, `3` German, `4` Italian, `5` Spanish, `8` Dutch | the Switch's language | The game's language (text and voice). |
+| `SCBL_FPS` | `30`, `60` | `30` | Frame-rate target: `60` lets the game run above its own 30 fps cap where the console keeps up (frame pacing is less even then). |
+| `SCBL_SHOW_FPS` | `0`, `1`, `2` | `0` (off) | Frame rate in the top-left corner; `2` also shows the render thread's and the GPU's load. |
+| `WWHD_DYNAMIC_RES` | `0`, `1` | `1` (on) | Dynamic resolution: lowers the rendering resolution when the GPU falls behind. `0` keeps 1280x720 always (sharper, a little slower in heavy scenes). |
+| `SCBL_THREAD_CORES` | `0`, or `name=core,...` | two worker threads moved when the fourth core is available | Which of the game's threads run on which emulated core; `0` turns the move off. |
+| `SCBL_STATS` | `0`, `1` | `0` (off) | For bug reports: statistics in the log every 5 seconds. |
+| `SCBL_PROFILE` | seconds, e.g. `20` | off | For bug reports: pressing both sticks in (L3+R3) for a second records a CPU profile of that many seconds into `logs/`. Without it, L3+R3 records two frames and their pictures into `captures/`. |
+
+Each start writes a log to `sdmc:/switch/scbl/logs/`; it is what a bug report needs.
 
 ## Build for Linux (development)
 
