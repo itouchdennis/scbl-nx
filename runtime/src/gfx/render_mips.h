@@ -17,16 +17,22 @@ auto game_level(const Desc& d, uint32_t level, Surfaces& surfaces, bool depth = 
             d.width, d.height, d.slices, (Latte::E_DIM)d.dim, (Latte::E_HWTILEMODE)d.tileMode,
             d.swizzle, 0, level, 0, &address, &size, &sub);
     }
-    if (Latte::TM_IsMacroTiled((Latte::E_HWTILEMODE)d.tileMode)) address &= ~0x700u;
     typename Surfaces::mapped_type::element_type* best = nullptr;
-    auto range = surfaces.equal_range(address);
-    for (auto it = range.first; it != range.second; ++it) {
-        auto* s = it->second.get();
-        if (!s->gpuWritten || s->isDepth != depth || s->mips != 1 || s->slices != 1 || s->dim != d.dim ||
-            s->width != std::max(d.width >> level, 1u) || s->height != std::max(d.height >> level, 1u) ||
-            s->format != d.format) continue;
-        if (!best || s->writeSeq > best->writeSeq) best = s;
-    }
+    auto find = [&](uint32_t at) {
+        auto range = surfaces.equal_range(at);
+        for (auto it = range.first; it != range.second; ++it) {
+            auto* s = it->second.get();
+            if (!s->gpuWritten || s->isDepth != depth || s->mips != 1 || s->slices != 1 || s->dim != d.dim ||
+                s->width != std::max(d.width >> level, 1u) || s->height != std::max(d.height >> level, 1u) ||
+                s->format != d.format) continue;
+            if (!best || s->writeSeq > best->writeSeq) best = s;
+        }
+    };
+    // (scbl-nx) the exact address first: a macro-tiled surface's small levels are micro-tiled, without the pipe and
+    // bank swizzle in bits 8-10, and masked they all fell on one address (Blacklist's depth pyramid: its levels
+    // from 8x4 down were not found, made by halving instead of the game's max, and lights went out by angle)
+    find(address);
+    if (!best && Latte::TM_IsMacroTiled((Latte::E_HWTILEMODE)d.tileMode) && (address & 0x700u)) find(address & ~0x700u);
     return best;
 }
 } // namespace gfx::render_mips
