@@ -48,6 +48,10 @@ inline void place_guest_thread(uint32_t core) {
     const int want = int(core % 3) * 2 + (allowed() && guest_wanted().load(std::memory_order_relaxed) ? 1 : 0);
     if (want == applied) return;
     applied = want;
-    svcSetThreadCoreMask(threadGetCurHandle(), s32(core % 3), (want & 1) ? 0xD : 0x5);
+    // (scbl-nx) with core 3: emulated core 0's threads on host cores 0 and 3, core 2's on 2 and 3 (was 0, 2 and 3 for
+    // both): Blacklist's audio renderer (core 2, raised priority) took host core 0 from the game's rendering thread
+    // (emulated core 0), which then held its core 81% of the time but ran 64% (2026-11-29)
+    const u32 mask = (want & 1) ? (core % 3 == 0 ? 0x9u : 0xCu) : 0x5u;
+    svcSetThreadCoreMask(threadGetCurHandle(), s32(core % 3), mask);
 }
 }  // namespace cores
