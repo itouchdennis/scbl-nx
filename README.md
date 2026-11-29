@@ -27,7 +27,9 @@ renderer it builds on. Licensed under the MPL-2.0 (see [LICENSE](LICENSE)).
 
 ### The easy way: Docker
 
-Needs only Docker (on Windows: Docker Desktop). The builder image holds the toolchain and this repository, no game data;
+Needs only Docker (on Windows: Docker Desktop). The scripts download the builder image
+[`ghcr.io/itouchdennis/scbl-nx-builder`](https://github.com/itouchdennis/scbl-nx/pkgs/container/scbl-nx-builder)
+(`docker pull ghcr.io/itouchdennis/scbl-nx-builder:latest`). It holds the toolchain and this repository, no game data;
 your game stays on your computer.
 
 ```sh
