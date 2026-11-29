@@ -7,7 +7,7 @@
 macro(scbl_switch_sources)
   # desktop-only sources of the common list
   list(FILTER RUNTIME_SOURCES EXCLUDE REGEX "(wayland_startup|stubs_vulkan)\\.cpp$")
-  list(APPEND RUNTIME_SOURCES ${R}/scbl/stubs_switch.cpp ${R}/scbl/crash_switch.cpp ${R}/scbl/pgo_scbl.cpp)
+  list(APPEND RUNTIME_SOURCES ${R}/scbl/stubs_switch.cpp ${R}/scbl/crash_switch.cpp ${R}/scbl/pgo_scbl.cpp ${R}/platform/saltynx_switch.cpp)
   # the decompiler's OpenGL mode (deko3d translates its GLSL with uam, docs/deko3d-plan.md)
   target_compile_definitions(cemu_latte PUBLIC ENABLE_OPENGL=1)
   file(GLOB DEKO3D_SOURCES CONFIGURE_DEPENDS ${R}/gfx/deko/*.cpp)

@@ -1248,7 +1248,14 @@ static int moved_core(const std::string& name) {
     static const std::vector<std::pair<std::string, int>> list = [] {
         std::vector<std::pair<std::string, int>> l;
         const char* e = getenv("SCBL_THREAD_CORES");
-        std::string spec = e ? e : "0";  // (moving Particles and AnimThread2 to core 2 was slower on the console)
+        // (default: Particles and AnimThread2 to core 2 when the process has the fourth core, whose host core 3 emulated
+        // core 2's threads may use: 16-28 -> ~28 fps, core 1 90% -> 39% busy, 2026-11-29; without core 3 it was slower)
+#ifdef __SWITCH__
+        const char* def = cores::allowed() ? "Blacklist::Particles=2,Blacklist::AnimThread2=2" : "0";
+#else
+        const char* def = "0";
+#endif
+        std::string spec = e ? e : def;
         if (spec == "0") return l;
         size_t pos = 0;
         while (pos < spec.size()) {

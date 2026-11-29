@@ -1,5 +1,5 @@
 // scbl-nx: answers for the parts of SwitchWakerHD's Switch host this port does not build: Wind Waker's settings
-// menu and overlay, Prepare graphics and background shaders, the debug server, the performance test, SaltyNX,
+// menu and overlay, Prepare graphics and background shaders, the debug server, the performance test,
 // lockstep runs, mods, motion and rumble. (The thread sampler is built: L+R+ZL+ZR with SCBL_PROFILE.) Each answers as "off" (filled from the linker's list).
 #include <cstddef>
 #include <cstdint>
@@ -58,7 +58,6 @@ namespace rumble {
 float host_level(uint64_t) { return 0.0f; }
 bool log_enabled() { return false; }
 }  // namespace rumble
-namespace saltynx { void frame(uint32_t, uint32_t, uint32_t, uint32_t) {} }
 // the console has one screen: the game's picture (the TV's, in Pro Controller mode)
 namespace screen_mode { bool single_screen() { return true; } }
 namespace switch_settings {
