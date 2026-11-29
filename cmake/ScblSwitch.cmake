@@ -47,7 +47,13 @@ macro(scbl_switch_executable)
 
   nx_generate_nacp(${CMAKE_CURRENT_BINARY_DIR}/scbl.nacp NAME "Splinter Cell Blacklist" AUTHOR "scbl-nx"
                    VERSION "${PROJECT_VERSION}")
-  nx_create_nro(scbl NACP ${CMAKE_CURRENT_BINARY_DIR}/scbl.nacp)
+  # (scbl-nx) SCBL_ICON: your own 256x256 JPEG for the Homebrew Menu (none is shipped: the game's art is not ours)
+  set(SCBL_ICON "" CACHE FILEPATH "a 256x256 JPEG for the NRO's icon (optional)")
+  if(SCBL_ICON AND EXISTS "${SCBL_ICON}")
+    nx_create_nro(scbl NACP ${CMAKE_CURRENT_BINARY_DIR}/scbl.nacp ICON "${SCBL_ICON}")
+  else()
+    nx_create_nro(scbl NACP ${CMAKE_CURRENT_BINARY_DIR}/scbl.nacp)
+  endif()
 endmacro()
 
 # (scbl-nx) profile-guided optimisation (docs/pgo.md describes SwitchWakerHD's; this is the simpler one of this port):

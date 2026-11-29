@@ -42,6 +42,8 @@ cmake -S . -B build/switch -G Ninja -DCMAKE_BUILD_TYPE=Release \
 ninja -C build/switch            # -> build/switch/scbl.nro
 ```
 
+Your own icon for the Homebrew Menu: add `-DSCBL_ICON=/path/to/icon.jpg` (a 256x256 JPEG) to the `cmake` line.
+
 The first build compiles about 200,000 recompiled functions and takes a while. Each generated file needs a lot of
 memory: with less than 16 GB of RAM limit the parallel jobs, e.g. `ninja -C build/switch -j4`.
 
@@ -63,6 +65,11 @@ sdmc:/switch/scbl/
 while starting any installed game from the HOME menu to open the Homebrew Menu in its place (title takeover), then
 start `scbl.nro`. An NSP forwarder for the NRO works too, and also gives the port the console's fourth CPU core.
 Started in applet mode (from the album), the game stops at once with "start the game with full RAM".
+
+A HOME-menu forwarder for `scbl.nro` (made with e.g. [sphaira](https://github.com/NaGaa95/sphaira)) starts the game
+with the application's full memory and the console's fourth CPU core, which the port uses: the recommended way to play.
+
+Overlays that show a game's frame rate through SaltyNX (Status Monitor, Horizon OC's overlay) show it for the port too.
 
 The first start of each area compiles its shaders (some textures stay black for a moment); they are kept in
 `shadercache_dksh_local.bin`, so later starts are faster.
