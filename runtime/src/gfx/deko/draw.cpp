@@ -654,6 +654,42 @@ struct IndexList {
     uint32_t minIndex = 0, maxIndex = 0;  // the vertices the list reads (restart index excluded)
 };
 
+// (scbl-nx) a big-endian 16-bit index list to host order, with its max and min (restart 0xFFFF left out when
+// `restart`): eight at a time. m: the max (0 if none); lo: the min, ~0u if none (as build_indices' loop leaves them)
+inline void index_fast16(const uint8_t* src, uint32_t count, bool restart, uint16_t* out, uint32_t& m, uint32_t& lo) {
+    typedef uint16_t v8 __attribute__((vector_size(16)));
+    v8 vmin = {0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF}, vmax = {};
+    uint32_t i = 0;
+    for (; i + 8 <= count; i += 8) {
+        v8 v;
+        memcpy(&v, src + i * 2, 16);
+        v = (v8)((v << 8) | (v >> 8));
+        memcpy(out + i, &v, 16);
+        vmin = v < vmin ? v : vmin;  // (0xFFFF never lowers the min)
+        const v8 forMax = restart ? (v8)(v == 0xFFFF ? 0 : v) : v;
+        vmax = forMax > vmax ? forMax : vmax;
+    }
+    uint32_t mn = 0xFFFF, mx = 0;
+    for (int k = 0; k < 8; k++) {
+        mn = std::min<uint32_t>(mn, vmin[k]);
+        mx = std::max<uint32_t>(mx, vmax[k]);
+    }
+    bool any = false;  // a value counted (not a restart)
+    if (i) any = !restart || mn != 0xFFFF;
+    for (; i < count; i++) {
+        uint16_t raw;
+        memcpy(&raw, src + i * 2, 2);
+        const uint32_t v = __builtin_bswap16(raw);
+        out[i] = uint16_t(v);
+        if (restart && v == 0xFFFF) continue;
+        mx = std::max(mx, v);
+        mn = std::min(mn, v);
+        any = true;
+    }
+    m = any ? mx : 0;
+    lo = any ? mn : ~0u;
+}
+
 template <int Type, class Out>
 void build_indices(const uint8_t* src, uint32_t count, uint32_t prim, bool restart, uint32_t restartIndex,
                    std::vector<Out>& out, uint32_t& minIndex, uint32_t& maxIndex) {
@@ -696,6 +732,15 @@ void build_indices(const uint8_t* src, uint32_t count, uint32_t prim, bool resta
         break;
     default:
         out.resize(count);
+        // (scbl-nx) the common case, a big-endian 16-bit list into a 16-bit one (restart index 0xFFFF, which stays
+        // 0xFFFF): eight indices at a time (GCC vectors: NEON on the Switch; ~5 ns an index element by element,
+        // ~0.3 Mindices a frame in Blacklist). index_fast16 below.
+        if constexpr (Type == 4 && sizeof(Out) == 2) {
+            if (!restart || restartIndex == 0xFFFF) {
+                index_fast16(src, count, restart, reinterpret_cast<uint16_t*>(out.data()), m, lo);
+                break;
+            }
+        }
         if (!restart) {
             for (uint32_t i = 0; i < count; i++) {
                 uint32_t v = read_index<Type>(src, i);
