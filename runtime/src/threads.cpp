@@ -1254,9 +1254,10 @@ static int moved_core(const std::string& name) {
         // AnimThread1 to core 1 always: on core 0 the game's rendering thread (higher priority) held it off 40% of
         // the time while the main thread waited for its animation jobs (fights: main thread ~58% waiting on it,
         // 17-21 fps, 2026-11-29); on core 1 it runs while the main thread waits for it
-        const char* def = cores::allowed()
-                              ? "Blacklist::Particles=2,Blacklist::AnimThread2=2,Blacklist::AnimThread1=1"
-                              : "Blacklist::AnimThread1=1";
+        // Particles back on core 1 (the game's own choice): in fights core 2 was 81-87% busy with Particles 42%,
+        // the audio renderer 20% and AnimThread2, while core 1 had room (32-40%) and the GPU waited 25-37 ms a frame
+        // for the game (18-22 fps, 2026-11-29)
+        const char* def = cores::allowed() ? "Blacklist::AnimThread2=2,Blacklist::AnimThread1=1" : "Blacklist::AnimThread1=1";
 #else
         const char* def = "0";
 #endif
