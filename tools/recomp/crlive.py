@@ -77,6 +77,16 @@ def effects(addr, w, s):
     if m:
         field = int(m.group(2)) if m.group(1) else 0
         kills |= field_bits(field)
+    # (scbl-nx) a call or branch whose C holds a helper's own instructions (fork_inline_helper): what they write and
+    # read happens inside this one statement, which the word above does not show. A compare followed by mfcr there
+    # was cut to ";" (cr0 seemed dead after the bl), and Blacklist's AEPlayerPawn::DrawTrail looped forever on an
+    # iterator test (02F54068, aiming a gadget). Its writer is kept whole, and an mfcr / mtcrf in it reads every bit.
+    if op in (16, 18) or (op == 19 and ((w >> 1) & 0x3FF) in (16, 528)):
+        if m:
+            field = None
+            kills = 0
+        if "ppc_mfcr" in s or "ppc_mtcrf" in s:
+            reads = ALL
     return reads, kills, field
 
 
