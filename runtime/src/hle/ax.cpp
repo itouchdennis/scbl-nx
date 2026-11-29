@@ -369,6 +369,11 @@ void init_buffers() {
 // TV fader at +0x194 and GamePad fader at +0x1AC (Player_fadeMaster 0202F14C).
 bool guest_obj(uint32_t a) { return a >= mem::kMem2Start && a < mem::kMem2End - 0x400 && !(a & 3); }
 bool read_game_faders(audio::Fader& tv, audio::Fader& drc) {
+    // (scbl-nx) Wind Waker's sound player: in Blacklist that address holds something else, and what it happened to
+    // hold decided whether the GamePad-only sounds were heard (some of Sam's German lines came and went). None here
+    (void)tv;
+    (void)drc;
+    if (true) return false;
     uint32_t mgr = ld32(GD(0x1018EC64));
     if (!guest_obj(mgr)) return false;
     uint32_t x = ld32(mgr + 0x10);
@@ -560,7 +565,10 @@ void output_frame(Cpu* c) {
             input[i] = (int32_t)std::clamp(g_gamepad_only[ch][i], -2147483648.0f, 2147483520.0f);
         upsample(input, pad_lr[ch], g_gamepad_only_hist[ch], 8);
     }
-    const float pad_gain = g_output.play_gamepad_only && audio::gamepad_sounds() ? audio::gamepad_sounds_volume() : 0.f;
+    // (scbl-nx) no GamePad is played (Pro Controller): what the game sends to the GamePad alone is heard on the TV
+    const float pad_gain = g_output.play_gamepad_only && audio::gamepad_sounds() ? audio::gamepad_sounds_volume()
+                           : !g_output.play_drc                                 ? 1.f
+                                                                                 : 0.f;
     static const bool trace_pad = getenv("WWHD_AX_GAMEPAD_TRACE") != nullptr;
     static uint64_t output_block = 0;
     if (trace_pad) {
