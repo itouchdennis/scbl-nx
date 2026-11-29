@@ -562,7 +562,18 @@ void output_frame(Cpu* c) {
 
     const int channels = audio::channels();
     int32_t tv_lr[kTvChannels][kSamples48], drc_lr[2][kSamples48], lr[2][kSamples48];
-    final_mix_lr(G.tv48, n_tv, g_post_hist[0], tv_lr, channels);
+    // (scbl-nx) all six TV channels, also for stereo output: the game mixes centre and surround whatever the mode
+    // (Blacklist puts its dialogue, Sam's lines among them, on the centre), and the console's audio output folds them
+    // into stereo. Taking only front left and right lost them: all that was left of Sam was his reverb.
+    final_mix_lr(G.tv48, n_tv, g_post_hist[0], tv_lr, kTvChannels);
+    if (channels == 2) {
+        // ITU-R BS.775 stereo downmix; AX order FL FR SL SR FC LFE (audio_channels.h), the LFE left out
+        for (int i = 0; i < kSamples48; ++i) {
+            const float c = 0.7071f * float(tv_lr[4][i]);
+            tv_lr[0][i] = int32_t(std::clamp(float(tv_lr[0][i]) + c + 0.7071f * float(tv_lr[2][i]), -2147483648.0f, 2147483520.0f));
+            tv_lr[1][i] = int32_t(std::clamp(float(tv_lr[1][i]) + c + 0.7071f * float(tv_lr[3][i]), -2147483648.0f, 2147483520.0f));
+        }
+    }
     final_mix_lr(G.drc48, n_drc, g_post_hist[1], drc_lr);
     int32_t pad_lr[2][kSamples48];
     // Keep a separate resampling history even while disabled: toggling cannot leak a stale tail.
@@ -590,6 +601,34 @@ void output_frame(Cpu* c) {
                       std::sqrt(energy / (2 * kSamples48)), peak, pad_gain);
     }
     ++output_block;
+    {  // (scbl-nx, diagnosis) SCBL_AX_LEVELS=1: every ~second the RMS of the TV output, the GamePad's buses before its
+       // final mix, its output after the game's final-mix callback, and the GamePad-only voices
+        static const bool levels = getenv("SCBL_AX_LEVELS") != nullptr;
+        static double e[4] = {}, ce[kTvChannels] = {};
+        static uint64_t blocks = 0;
+        if (levels) {
+            for (int ch = 0; ch < kTvChannels; ++ch)
+                for (int i = 0; i < kSamples; ++i) ce[ch] += double(tv[ch][i] >> 8) * double(tv[ch][i] >> 8);
+            for (int ch = 0; ch < 2; ++ch) {
+                for (int i = 0; i < kSamples48; ++i) {
+                    e[0] += double(tv_lr[ch][i]) * tv_lr[ch][i];
+                    e[2] += double(drc_lr[ch][i]) * drc_lr[ch][i];
+                    e[3] += double(pad_lr[ch][i]) * pad_lr[ch][i];
+                }
+                for (int i = 0; i < kSamples; ++i) e[1] += double(drc[ch][i] >> 8) * double(drc[ch][i] >> 8) * 3.0;
+            }
+            if (++blocks % 200 == 0) {
+                const double n = 2.0 * kSamples48 * 200;
+                LOG("[ax-levels] tv %.0f, gamepad buses %.0f, gamepad out %.0f, gamepad-only voices %.0f (play_drc %d)",
+                    std::sqrt(e[0] / n), std::sqrt(e[1] / n), std::sqrt(e[2] / n), std::sqrt(e[3] / n), int(g_output.play_drc));
+                LOG("[ax-levels] tv channels: %.0f %.0f %.0f %.0f %.0f %.0f", std::sqrt(ce[0] / (kSamples * 200.0)),
+                    std::sqrt(ce[1] / (kSamples * 200.0)), std::sqrt(ce[2] / (kSamples * 200.0)), std::sqrt(ce[3] / (kSamples * 200.0)),
+                    std::sqrt(ce[4] / (kSamples * 200.0)), std::sqrt(ce[5] / (kSamples * 200.0)));
+                for (double& x : ce) x = 0;
+                e[0] = e[1] = e[2] = e[3] = 0;
+            }
+        }
+    }
     int16_t pcm[kSamples48 * kTvChannels];
     if (channels == 2) {
         // Preserve the original stereo path, including its rounding and fader rules.
