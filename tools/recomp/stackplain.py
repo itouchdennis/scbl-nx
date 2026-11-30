@@ -8,16 +8,17 @@ int -> float conversions through r1+8): this pass gives them the plain helpers. 
 import re
 
 _FN = r"(ld8|ld16|ld32|ld64|st8|st16|st32|st64|ldf32|ldf64|stf32|stf64)"
-_EA_BLOCK = re.compile(r"\{ uint32_t ea = r1 \+ 0x[0-9A-F]+u; ")
+_R1 = r"(?:\br1|c->r\[1\])"
+_EA_BLOCK = re.compile(r"\{ uint32_t ea = " + _R1 + r" \+ 0x[0-9A-F]+u; ")
 _EA_CALL = re.compile(r"\b" + _FN + r"\(ea\b")
-_DIRECT = re.compile(r"\b" + _FN + r"\(r1 \+ 0x")
+_DIRECT = re.compile(r"\b" + _FN + r"\((" + _R1 + r") \+ 0x")
 
 
 def transform(s):
     """One statement's C text with its stack accesses made plain."""
-    if "r1 + 0x" not in s:
+    if "r1 + 0x" not in s and "r[1] + 0x" not in s:
         return s
-    s = _DIRECT.sub(lambda m: m.group(1) + "s(r1 + 0x", s)
+    s = _DIRECT.sub(lambda m: m.group(1) + "s(" + m.group(2) + " + 0x", s)
     m = _EA_BLOCK.search(s)
     if m:
         # the block's accesses through ea (and ea + n): all in this frame

@@ -377,8 +377,6 @@ class Recompiler(fork_passes.ForkPasses):  # (this fork)
             body, raws = rawstore.transform(body, self.labels, self.sites)
             self.raw_stores += sum(1 for _, _, s in body if "st32(ea, fw" in s)
             self.single_stores += sum(1 for _, _, s in body if "st32(ea, f32_as_u32((float)" in s)
-        if STACKPLAIN:  # (scbl-nx) the stack frame's accesses plain (stackplain.py)
-            body = [(a, w, stackplain.transform(s)) for a, w, s in body]
         # restrict: guest memory never aliases the register file, so the compiler may keep
         # registers in host registers across guest loads/stores
         hooked = start in self.hooks
@@ -401,6 +399,8 @@ class Recompiler(fork_passes.ForkPasses):  # (this fork)
         if raws:
             out.append("    uint32_t %s;" % ", ".join("fw%d" % n for n in sorted(raws)))
         body, tail_wb, sites_done = self.fork_locals(start, hooked, body, out)  # (this fork)
+        if STACKPLAIN:  # (scbl-nx) the stack frame's accesses plain (stackplain.py), on the final text (r1 or c->r[1])
+            body = [(a, w, stackplain.transform(s)) for a, w, s in body]
         if not self.fork_frame_free(body):  # (this fork) a function that calls has its frame anyway: the plain check is smaller
             out[enter_at] = "    PPC_ENTER(0x%08Xu);" % start
         for a, w, s in body:
