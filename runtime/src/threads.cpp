@@ -211,6 +211,25 @@ struct CoreSched {
     std::deque<HostThread*> ready;  // FIFO among equal priorities
 };
 static CoreSched g_sched[3];
+// (scbl-nx) a core's mutex is held only for a few lines; when another thread holds it, the Switch's mutex goes to the
+// kernel at once (svcArbitrateLock) and the caller sleeps until it is woken: ~4% of the main thread's time in a fight
+// went there in core_acquire (2026-11-30). A short spin on try_lock first takes it as soon as the holder lets go.
+static inline void lock_spin(std::mutex& m) {
+    for (int i = 0; i < 128; i++) {
+        if (m.try_lock()) return;
+#if defined(__aarch64__)
+        __asm__ __volatile__("yield");
+#elif defined(__x86_64__)
+        __builtin_ia32_pause();
+#endif
+    }
+    m.lock();
+}
+struct SpinGuard {
+    std::mutex& m;
+    explicit SpinGuard(std::mutex& mu) : m(mu) { lock_spin(m); }
+    ~SpinGuard() { m.unlock(); }
+};
 static threads::SchedulerTick g_tick;
 
 static HostThread* best_ready(CoreSched& k) {  // k.m held
@@ -227,14 +246,20 @@ static void mem_watch_thread();
 static void core_acquire(HostThread* t) {
     if (!g_sched_on || t->holds_core) return;
     mainprof::Mark main_mark(&t->cpu, "core wait");
-    static std::once_flag tick;
-    std::call_once(tick, [] {
-        std::thread(sched_tick_thread).detach();
-        if (getenv("WWHD_WATCH_MEM")) std::thread(mem_watch_thread).detach();
-    });
+    // (scbl-nx) a relaxed flag in front of call_once (pthread_once on the Switch) at every core change
+    static std::atomic<bool> tick_started{false};
+    if (__builtin_expect(!tick_started.load(std::memory_order_acquire), 0)) {
+        static std::once_flag tick;
+        std::call_once(tick, [] {
+            std::thread(sched_tick_thread).detach();
+            if (getenv("WWHD_WATCH_MEM")) std::thread(mem_watch_thread).detach();
+        });
+        tick_started.store(true, std::memory_order_release);
+    }
     uint32_t core = t->core;
     CoreSched& k = g_sched[core];
-    std::unique_lock<std::mutex> lk(k.m);
+    lock_spin(k.m);
+    std::unique_lock<std::mutex> lk(k.m, std::adopt_lock);
     k.ready.push_back(t);
     const bool queued = k.owner || best_ready(k) != t;
     if (queued) g_tick.ready_delta(1);
@@ -277,7 +302,7 @@ static void core_release(HostThread* t) {
     CoreSched& k = g_sched[t->held_core];
     HostThread* next;
     {
-        std::lock_guard<std::mutex> lk(k.m);
+        SpinGuard lk(k.m);
         if (k.owner == t) k.owner = nullptr;
         t->holds_core = false;
         const uint64_t held = (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t->acquired).count();
@@ -314,7 +339,7 @@ extern "C" void ppc_preempt(Cpu* c) {
     if (!t || !t->holds_core || t->irq_off) return;
     {
         CoreSched& k = g_sched[t->held_core];
-        std::lock_guard<std::mutex> lk(k.m);
+        SpinGuard lk(k.m);
         t->cpu.preempt = 0;
         c->preempt = 0;
         if (!should_yield(k, t)) return;
