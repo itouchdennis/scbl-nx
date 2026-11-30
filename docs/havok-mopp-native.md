@@ -33,3 +33,23 @@ rounding per operation in the translation), no CR emulation, no register write-b
 
 Floats: the native code must reproduce the translation's rounding exactly (each single-precision operation rounded to
 single; `fmadds` / `ps_madd` as the translation computes them), or the node choices can differ at boundaries.
+
+## Status
+- `hkpMoppObbVirtualMachine::queryAabbOnTree` (041BEDAC): done, `runtime/src/scbl/havok_native.cpp`, default on since
+  v0.6.0. Linux check: 160000 calls, no difference.
+
+## The long ray (041B4548): what its leaves do (notes, 2026-11-30)
+Unlike the OBB walk, a leaf is handled inside the function, through the game's virtual functions:
+1. the child shape: `shapeContainer->getChildShape(key, buffer)` (vtable +0x34 of `*(query+0x64)`); the 512-byte
+   buffer comes from the thread's hkLifoAllocator (`allocateFromNewSlab` when the slab is full, `slowBlockFree` after)
+2. the collision filter, if `query+0x48` is set: `filter->isCollisionEnabled(input, ..., container, key)` (vtable +0x0C),
+   result byte tested
+3. without a collector (`query+0x58` zero): `shape->castRay(input, output)` (vtable +0x3C) into `query+0x5C`; the
+   output's hit fraction is copied to `query+0x54` (the ray's early-out for the rest of the walk)
+4. with a collector: `shape->castRayWithCollector(input, cdBody, collector)` (vtable +0x34), with the cdBody's shape
+   key path at `collector+0x20+4*depth` (`+0x40` the depth, raised around the call); on a hit `query+0x50` = 1 and
+   `query+0x54` = the collector's early-out (`+0x10`)
+So a native walk must make these guest calls itself, at the same moments and with the same arguments, and read the
+early-out back after each one. A check mode cannot run both walks for real (the collector's state changes); the plan is
+to record the guest calls (target, arguments, early-out before) of the native walk in a dry run that answers each
+call from the game's real run recorded first, or to compare per leaf on Linux in a debugger-like replay.
