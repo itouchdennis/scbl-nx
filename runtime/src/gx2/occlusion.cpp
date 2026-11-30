@@ -21,6 +21,7 @@ struct Query {
     // (scbl-nx) the last result this query had, and whether this generation was answered before its own came
     uint64_t last = 0x10000;
     bool hasLast = false, answered = false;
+    uint8_t seen = 0;  // (scbl-nx) the last real results, one bit each (newest lowest): 1 visible
 };
 std::mutex g_mutex;
 std::unordered_map<uint32_t, Query> g_queries;
@@ -36,6 +37,7 @@ void finish_if_done(Query& q) {
     q.ready = true;
     q.last = q.samples;
     q.hasLast = true;
+    q.seen = uint8_t((q.seen << 1) | (q.samples != 0));
     g_done++;
     g_zero += q.samples == 0;
     if (g_done % 2000 == 0) {
@@ -64,13 +66,15 @@ uint32_t guest_begin(uint32_t data) {
     return q.generation;
 }
 
-// (scbl-nx) the answer for a query whose own result has not come yet: its last result, but never "hidden". With the
-// game's code faster, 59% of the queries in a lamp-lit room were answered before their result (13% before), and a lamp
-// whose last result was 0 went black for that frame: it flickered with every move (2026-11-30). In doubt a light is
-// drawn. SCBL_QUERY_STALE_VISIBLE=0: the last result as it was.
-static uint64_t stale_answer(uint64_t last) {
+// (scbl-nx) the answer for a query whose own result has not come yet: its last result, unless that was "hidden" while
+// one of the two before it was visible. With the game's code faster, 59% of the queries in a lamp-lit room were
+// answered before their result (13% before), and the B-39 tank's lamp went black whenever the camera turned fast (its
+// last result came from another view). Always "visible" instead drew flares that stay hidden (Sam's goggles seen from
+// behind, 2026-11-30): a query hidden in its last three results stays hidden. SCBL_QUERY_STALE_VISIBLE=0: the last
+// result as it was.
+static uint64_t stale_answer(uint64_t last, uint8_t seen) {
     static const bool visible = !(getenv("SCBL_QUERY_STALE_VISIBLE") && *getenv("SCBL_QUERY_STALE_VISIBLE") == '0');
-    return visible && last == 0 ? 0x10000 : last;
+    return visible && last == 0 && (seen & 0x7) ? 0x10000 : last;
 }
 
 bool guest_result(uint32_t data, uint64_t& samples, bool* first_miss) {
@@ -80,7 +84,7 @@ bool guest_result(uint32_t data, uint64_t& samples, bool* first_miss) {
     Query& q = it->second;
     if (!q.ready) {
         if (q.answered) {  // (scbl-nx) answered already: the same answer until its own result comes
-            samples = stale_answer(q.last);
+            samples = stale_answer(q.last, q.seen);
             return true;
         }
         // (scbl-nx) not there yet: the query's last result at once (WWHD_QUERY_STALE=0: wait as before). Blacklist
@@ -92,7 +96,7 @@ bool guest_result(uint32_t data, uint64_t& samples, bool* first_miss) {
             q.polls++;
             q.answered = true;
             g_stale++;
-            samples = stale_answer(q.last);
+            samples = stale_answer(q.last, q.seen);
             return true;
         }
         // a query whose draws never come back (a renderer path without queries, a lost submission) must not stall a
