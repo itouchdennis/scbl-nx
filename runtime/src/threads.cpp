@@ -1292,7 +1292,9 @@ static int forced_prio(const std::string& name) {
     static const std::vector<std::pair<std::string, int>> list = [] {
         std::vector<std::pair<std::string, int>> l;
         const char* e = getenv("SCBL_THREAD_PRIO");
-        std::string spec = e ? e : "Blacklist::AnimThread1=14,Blacklist::AnimThread2=14";
+        // (AnimThread1 stays at 16 below the main thread's 15: at 14 it took core 1 from the main thread 17% of the
+        // time, also for jobs the main thread was not waiting for; Particles goes to 17 instead, 2026-11-30)
+        std::string spec = e ? e : "Blacklist::AnimThread2=14,Blacklist::Particles=17";
         if (spec == "0") return l;
         size_t pos = 0;
         while (pos < spec.size()) {
