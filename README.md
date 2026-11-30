@@ -155,6 +155,7 @@ WWHD_DYNAMIC_RES=0
 | `SCBL_THREAD_CORES` | `0`, or `name=core,...` | AnimThread1 to core 1; with the fourth core also AnimThread2 to core 0 | Which of the game's threads run on which emulated core; `0` turns the move off. |
 | `SCBL_THREAD_PRIO` | `0`, or `name=priority,...` (lower runs first) | AnimThread2 at 11, Particles at 17 | Priorities of the game's threads; the default lets the animation jobs the main thread waits for run before the particles. `0` keeps the game's own. |
 | `SCBL_NATIVE_AUDIO` | `1`, `0`, `check` | `1` | The game's ADPCM audio decoder as native code (less CPU load in dialogue-heavy scenes). `0`: the game's own code; `check`: runs both and logs any difference. |
+| `SCBL_NATIVE_MOPP` | `1`, `0`, `check` | `1` | Havok's collision tree queries (MOPP) as native code (less CPU load in fights and busy rooms). `0`: the game's own code; `check`: runs both and logs any difference. |
 | `SCBL_STATS` | `0`, `1` | `0` (off) | For bug reports: statistics in the log every 5 seconds. |
 | `SCBL_PROFILE` | seconds, e.g. `20` | off | For bug reports: pressing both sticks in (L3+R3) for a second records a CPU profile of that many seconds into `logs/`. Without it, L3+R3 records two frames and their pictures into `captures/`. |
 
