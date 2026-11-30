@@ -86,6 +86,19 @@ Started in applet mode (from the album), the game stops at once with "start the 
 A HOME-menu forwarder for `scbl.nro` (made with e.g. [sphaira](https://github.com/NaGaa95/sphaira)) starts the game
 with the application's full memory and the console's fourth CPU core, which the port uses: the recommended way to play.
 
+**Overclocking is needed for playable frame rates.** At the Switch's stock clocks the game runs well below 30 fps.
+The port is tested on an original Switch (V1, Erista) with a HOME-menu forwarder (fourth CPU core) at:
+
+| | Tested at | Stock (docked) |
+|---|---|---|
+| CPU | 1785 MHz | 1020 MHz |
+| GPU | 921 MHz | 768 MHz |
+| Memory | 1733 MHz | 1600 MHz |
+
+Set the clocks with an overclocking tool such as Horizon OC or sys-clk-OC (the port does not set them itself). At
+these clocks quiet scenes hold 30 fps; big fights and rooms with many lights still drop to about 22-28 fps. Newer
+consoles (Mariko: V2, Lite, OLED) can run the GPU faster and should do better. Overclocking is at your own risk.
+
 Overlays that show a game's frame rate through SaltyNX (Status Monitor, Horizon OC's overlay) show it for the port too.
 
 The first start of each area compiles its shaders (some textures stay black for a moment); they are kept in
