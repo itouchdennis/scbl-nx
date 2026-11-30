@@ -43,8 +43,16 @@ inline std::atomic<bool>& guest_wanted() {
 // a guest thread of emulated core `core` that just took it: its host cores follow guest_wanted() (the thread's own
 // setting is changed, so a switch at run time reaches every thread the next time it runs)
 inline void place_guest_thread(uint32_t core) {
-    if (core % 3 == 1) return;  // the main thread's core keeps its own placement
     thread_local int applied = -1;
+    // (scbl-nx) emulated core 1 (the main thread's): its threads keep host_switch.h's start placement (core 1 first,
+    // any of 0-2), also a thread moved there from another core, which kept that core's mask before: AnimThread1
+    // (SCBL_THREAD_CORES) ran on host cores 0 and 3 while holding core 1, against the game's rendering thread on host
+    // core 0, and got only ~60% of the time it held its core while the main thread waited for it (2026-11-30)
+    if (core % 3 == 1) {
+        if (applied != -1 && applied != 2) svcSetThreadCoreMask(threadGetCurHandle(), 1, 0x7u);
+        applied = 2;
+        return;
+    }
     const int want = int(core % 3) * 2 + (allowed() && guest_wanted().load(std::memory_order_relaxed) ? 1 : 0);
     if (want == applied) return;
     applied = want;
