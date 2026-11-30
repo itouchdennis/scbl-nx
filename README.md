@@ -9,6 +9,16 @@ scbl-nx is a fork of [SwitchWakerHD](https://github.com/centollOS/SwitchWakerHD)
 [ZeldaWWHDRecomp](https://github.com/ZeldaWWHDRecomp/ZeldaWWHDRecomp)), whose recompiler, runtime and deko3d
 renderer it builds on. Licensed under the MPL-2.0 (see [LICENSE](LICENSE)).
 
+> **Settings:** the port is set up in a small text file on the SD card, **`sdmc:/switch/scbl/env.txt`**: language,
+> frame-rate target, FPS counter, shadow size and more. See [Options (env.txt)](#options-envtxt) for every option and
+> its default.
+>
+> **Frame rate:** by default the game is **locked to 30 fps**, as on the Wii U. `SCBL_FPS=60` in `env.txt` lets it run
+> up to 60 fps where the console keeps up; this is only recommended for **V2 consoles (Mariko: V2, Lite, OLED) with a
+> high CPU clock** (overclocked). On an original Switch (V1), or at stock clocks, keep the default: the frame rate would
+> jump between 30 and 60 and feel less smooth than a steady 30. **Overclocking is needed** for playable frame rates
+> either way (see [Install on the Switch](#install-on-the-switch)).
+
 ## What you need
 
 - **Your own legally obtained copy of the game**: the European Wii U release, dumped from your own console
@@ -148,7 +158,7 @@ WWHD_DYNAMIC_RES=0
 | Option | Values | Default | What it does |
 |---|---|---|---|
 | `WWHD_LANGUAGE` | `1` English, `2` French, `3` German, `4` Italian, `5` Spanish, `8` Dutch | the Switch's language | The game's language (text and voice). |
-| `SCBL_FPS` | `30`, `60` | `30` | Frame-rate target: `60` lets the game run above its own 30 fps cap where the console keeps up (frame pacing is less even then). |
+| `SCBL_FPS` | `30`, `60` | `30` | Frame-rate target: the game is locked to 30 fps by default. `60` lets it run above that where the console keeps up (frame pacing is less even then); only recommended for V2 consoles (Mariko) with a high CPU clock. |
 | `SCBL_SHOW_FPS` | `0`, `1`, `2` | `0` (off) | Frame rate in the top-left corner; `2` also shows the render thread's and the GPU's load. |
 | `WWHD_DYNAMIC_RES` | `0`, `1` | `1` (on) | Dynamic resolution: lowers the rendering resolution when the GPU falls behind. `0` keeps 1280x720 always (sharper, a little slower in heavy scenes). |
 | `SCBL_SHADOW_SIZE` | `256` to `2048` (pixels) | `880` (the game's own) | Size of the shadow map. Smaller is faster in shadowed and lamp-lit scenes, with blockier shadow edges: `640` costs little in looks, `512` is the fastest that still looks reasonable. |
