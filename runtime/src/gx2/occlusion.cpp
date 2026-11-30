@@ -97,6 +97,21 @@ bool guest_result(uint32_t data, uint64_t& samples, bool* first_miss) {
         // waits for its queries right after it sent them; on the Switch their results came too late, ~70 ms a frame
         // of nothing (Paladin, 2026-11-28). A light's corona or flare follows its occlusion a frame or so later.
         static const bool stale = !(getenv("WWHD_QUERY_STALE") && *getenv("WWHD_QUERY_STALE") == '0');
+        // (scbl-nx) SCBL_QUERY_STALE_AFTER_US: the last result only after the query's own was waited for that long
+        // (0, the default: at the first poll, as before). The first poll sends the recorded work to the GPU; answered
+        // at once, the GPU had no time for it at all, and 55-59% of the polls in a lamp-lit room got the last result
+        // (the B-39 tank's lamp black while the camera turned, 2026-11-30)
+        static const auto staleAfter = std::chrono::microseconds([] {
+            const char* e = getenv("SCBL_QUERY_STALE_AFTER_US");
+            return e && *e ? atoi(e) : 0;
+        }());
+        const auto polledAt = std::chrono::steady_clock::now();
+        if (q.polls == 0) q.firstMiss = polledAt;
+        if (stale && q.hasLast && polledAt - q.firstMiss < staleAfter) {
+            if (first_miss) *first_miss = q.polls == 0;
+            ++q.polls;
+            return false;  // not yet: the game polls again (GX2QueryGetOcclusionResult sleeps 100 us between)
+        }
         if (stale && q.hasLast) {
             if (first_miss) *first_miss = q.polls == 0;
             q.polls++;
