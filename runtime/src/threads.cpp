@@ -1262,9 +1262,10 @@ static int moved_core(const std::string& name) {
         // AnimThread2 on core 0 (with the fourth core): on core 2 it held its core 20-23% of the time but ran only 9-10%
         // (host core 2 also runs the GX2 render thread and the audio renderer) while the main thread waited for its jobs;
         // core 0's AnimThread3 does little (2-3%), 2026-11-30
-        // AnimThread1 to core 0 too (with the fourth core, at priority 11): on core 1 it ran only while the main thread
-        // waited for it (~22% of the time), core 1 was 87-91% busy and core 0 ~50%, 2026-11-30
-        const char* def = cores::allowed() ? "Blacklist::AnimThread2=0,Blacklist::AnimThread1=0" : "Blacklist::AnimThread1=1";
+        // (AnimThread1 on core 0 at priority 11 was worse: 16-27 fps, the main thread waited 38% instead of 22% for it
+        // while it ran only ~12%; ~800 hand-overs a second between the two, and each one across cores costs a host
+        // wake-up. On the main thread's core the hand-over is cheap, 2026-11-30)
+        const char* def = cores::allowed() ? "Blacklist::AnimThread2=0,Blacklist::AnimThread1=1" : "Blacklist::AnimThread1=1";
 #else
         const char* def = "0";
 #endif
@@ -1299,13 +1300,7 @@ static int forced_prio(const std::string& name) {
         // (AnimThread2 at 11, above the game's rendering thread (12) on core 0: at 14 it waited 18-21% of the time for
         // its core while the main thread waited ~23% for its jobs; the rendering thread itself waits ~50% for the main
         // thread, 2026-11-30)
-#ifdef __SWITCH__
-        const bool core3 = cores::allowed();
-#else
-        const bool core3 = false;
-#endif
-        std::string spec = e ? e : (core3 ? "Blacklist::AnimThread1=11,Blacklist::AnimThread2=11,Blacklist::Particles=17"
-                                          : "Blacklist::AnimThread2=11,Blacklist::Particles=17");
+        std::string spec = e ? e : "Blacklist::AnimThread2=11,Blacklist::Particles=17";
         if (spec == "0") return l;
         size_t pos = 0;
         while (pos < spec.size()) {
