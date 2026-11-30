@@ -77,7 +77,9 @@ uint32_t guest_begin(uint32_t data) {
 // The samples of the visible answer are its last visible result's: the game scales a flare by them (0x10000, "all",
 // made Sam's goggles glow far too bright, 2026-11-30).
 static uint64_t stale_answer(uint64_t last, uint8_t seen, uint64_t lastVisible) {
-    static const bool visible = !(getenv("SCBL_QUERY_STALE_VISIBLE") && *getenv("SCBL_QUERY_STALE_VISIBLE") == '0');
+    // (off by default: on the console the B-39 lamp still flickered and Sam's goggles glowed through his head with it,
+    // 2026-11-30; SCBL_QUERY_STALE_VISIBLE=1 for tests)
+    static const bool visible = getenv("SCBL_QUERY_STALE_VISIBLE") && *getenv("SCBL_QUERY_STALE_VISIBLE") == '1';
     return visible && last == 0 && (seen & 0x7) && lastVisible ? lastVisible : last;
 }
 
