@@ -22,6 +22,7 @@ struct Query {
     uint64_t last = 0x10000;
     bool hasLast = false, answered = false;
     uint8_t seen = 0;  // (scbl-nx) the last real results, one bit each (newest lowest): 1 visible
+    uint64_t lastVisible = 0;  // (scbl-nx) the samples of its last real result that was not 0
 };
 std::mutex g_mutex;
 std::unordered_map<uint32_t, Query> g_queries;
@@ -38,6 +39,7 @@ void finish_if_done(Query& q) {
     q.last = q.samples;
     q.hasLast = true;
     q.seen = uint8_t((q.seen << 1) | (q.samples != 0));
+    if (q.samples) q.lastVisible = q.samples;
     g_done++;
     g_zero += q.samples == 0;
     if (g_done % 2000 == 0) {
@@ -72,9 +74,11 @@ uint32_t guest_begin(uint32_t data) {
 // last result came from another view). Always "visible" instead drew flares that stay hidden (Sam's goggles seen from
 // behind, 2026-11-30): a query hidden in its last three results stays hidden. SCBL_QUERY_STALE_VISIBLE=0: the last
 // result as it was.
-static uint64_t stale_answer(uint64_t last, uint8_t seen) {
+// The samples of the visible answer are its last visible result's: the game scales a flare by them (0x10000, "all",
+// made Sam's goggles glow far too bright, 2026-11-30).
+static uint64_t stale_answer(uint64_t last, uint8_t seen, uint64_t lastVisible) {
     static const bool visible = !(getenv("SCBL_QUERY_STALE_VISIBLE") && *getenv("SCBL_QUERY_STALE_VISIBLE") == '0');
-    return visible && last == 0 && (seen & 0x7) ? 0x10000 : last;
+    return visible && last == 0 && (seen & 0x7) && lastVisible ? lastVisible : last;
 }
 
 bool guest_result(uint32_t data, uint64_t& samples, bool* first_miss) {
@@ -84,7 +88,7 @@ bool guest_result(uint32_t data, uint64_t& samples, bool* first_miss) {
     Query& q = it->second;
     if (!q.ready) {
         if (q.answered) {  // (scbl-nx) answered already: the same answer until its own result comes
-            samples = stale_answer(q.last, q.seen);
+            samples = stale_answer(q.last, q.seen, q.lastVisible);
             return true;
         }
         // (scbl-nx) not there yet: the query's last result at once (WWHD_QUERY_STALE=0: wait as before). Blacklist
@@ -96,7 +100,7 @@ bool guest_result(uint32_t data, uint64_t& samples, bool* first_miss) {
             q.polls++;
             q.answered = true;
             g_stale++;
-            samples = stale_answer(q.last, q.seen);
+            samples = stale_answer(q.last, q.seen, q.lastVisible);
             return true;
         }
         // a query whose draws never come back (a renderer path without queries, a lost submission) must not stall a
