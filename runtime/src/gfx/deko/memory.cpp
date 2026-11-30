@@ -223,8 +223,28 @@ void memory_init() {
         fatal("[dk] image heap: no memory for its first chunk");
 }
 
+// (scbl-nx) SCBL_DK_FRAMES_AHEAD=n (1-3; unset: kFrames): how many frames the render thread may record before the GPU
+// finished them. With the GPU busy (a lamp-lit room) several frames queued up, and the game's occlusion queries, polled
+// right after they are sent, came back too late for 59% of the polls: the B-39 tank's lamp went black while the camera
+// turned (its query answered with the result from another view), 2026-11-30.
+static uint32_t frames_ahead() {
+    static const uint32_t n = [] {
+        const char* e = getenv("SCBL_DK_FRAMES_AHEAD");
+        const int v = e && *e ? atoi(e) : 0;
+        return v >= 1 && v < int(kFrames) ? uint32_t(v) : 0u;
+    }();
+    return n;
+}
+
 void frame_begin(uint64_t frame) {
     g_slot = uint32_t(frame % kFrames);
+    if (const uint32_t ahead = frames_ahead(); ahead && frame >= ahead) {
+        Slot& older = g_slots[(frame - ahead) % kFrames];
+        if (older.fenced) {
+            Stage stage("deko3d: waiting for the GPU (frames ahead)");
+            dkFenceWait(&older.fence, 2'000'000'000ll);
+        }
+    }
     Slot& s = g_slots[g_slot];
     if (s.fenced) {
         Stage stage("deko3d: waiting for the GPU (frame fence)");
