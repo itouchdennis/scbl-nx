@@ -12,3 +12,5 @@
 021A9F50
 # (scbl-nx) Havok MOPP queries as host code (SCBL_NATIVE_MOPP): runtime/src/scbl/havok_native.cpp
 041BEDAC
+# (scbl-nx) VisibilityPass::ProcessQueryResults: late light queries visible: runtime/src/scbl/visibility_hooks.cpp
+038FAACC

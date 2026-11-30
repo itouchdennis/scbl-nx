@@ -76,7 +76,16 @@ uint32_t guest_begin(uint32_t data) {
 // result as it was.
 // The samples of the visible answer are its last visible result's: the game scales a flare by them (0x10000, "all",
 // made Sam's goggles glow far too bright, 2026-11-30).
+// (scbl-nx) set while the game's VisibilityPass::ProcessQueryResults runs (its light and geometry queries; the lens
+// flares' come from ProcessFlareQueryResults): scbl/visibility_hooks.cpp
+thread_local int t_lightQueries = 0;
+int& light_queries_scope() { return t_lightQueries; }
+
 static uint64_t stale_answer(uint64_t last, uint8_t seen, uint64_t lastVisible) {
+    // (scbl-nx) the light and geometry queries: a late one is visible (a light drawn once too often instead of the
+    // B-39 tank's lamp going black while the camera turns); the flares keep their last result (Sam's goggles)
+    static const bool lights = !(getenv("SCBL_QUERY_LIGHTS_VISIBLE") && *getenv("SCBL_QUERY_LIGHTS_VISIBLE") == '0');
+    if (lights && t_lightQueries && last == 0) return lastVisible ? lastVisible : 0x10000;
     // (off by default: on the console the B-39 lamp still flickered and Sam's goggles glowed through his head with it,
     // 2026-11-30; SCBL_QUERY_STALE_VISIBLE=1 for tests)
     static const bool visible = getenv("SCBL_QUERY_STALE_VISIBLE") && *getenv("SCBL_QUERY_STALE_VISIBLE") == '1';
