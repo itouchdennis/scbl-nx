@@ -6,6 +6,7 @@
 // with the same hkArrayUtil::_reserveMore calls the game's code makes, so the array ends up the same.
 // SCBL_NATIVE_MOPP: 1 (default) host code, 0 the game's, check: both (the game's result kept, differences logged).
 #include <atomic>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <vector>
@@ -43,20 +44,23 @@ struct Walk {
     int32_t qiMax[3];     // +0x20..
     uint32_t codeBase;    // (+0x30)->+0x20: the MOPP code's start, for the chunk jumps
     uint32_t keyMask;     // +0x34
-    std::vector<uint32_t> keys;
+    std::vector<uint32_t>& keys;
+    explicit Walk(std::vector<uint32_t>& k) : keys(k) { keys.clear(); }
     bool aborted = false;  // an opcode the game's code traps on: the game's code runs instead
 };
 
 // the query (0x40 bytes) as 16 words: min 0-2, max 4-6, offsets 8-10, key offset 11, shift 12, property 0 at 13
 using Query = uint32_t[16];
 
-inline uint32_t b(uint32_t a) { return ld8(a); }
+// the MOPP code is constant data: plain loads (ld8's are volatile, for memory other threads change)
+inline uint32_t b(uint32_t a) { return PPC_MEM_BASE[a]; }
+inline uint32_t b16(uint32_t a) { return (uint32_t(PPC_MEM_BASE[a]) << 8) | PPC_MEM_BASE[a + 1]; }
 
 void walk(Walk& w, const uint32_t* q, uint32_t p, uint32_t chunk) {
     // the game's frame: its own copy of the query (r1+0x10.., copied before the first change) and the properties
     // (r1+0x44.., property 0 being the copy's word 13)
     uint32_t F[20];
-    memset(F, 0, sizeof F);
+    F[13] = 0;  // (the rest is written before it is read)
     const auto copy = [&] {
         if (q != F) {
             memcpy(F, q, 16 * sizeof(uint32_t));
@@ -152,7 +156,7 @@ void walk(Walk& w, const uint32_t* q, uint32_t p, uint32_t chunk) {
             }
             case 0x23: case 0x24: case 0x25: {  // L_041BF31C
                 const int a = int(op - 0x23);
-                const uint32_t r7 = (b3 << 8) + b(p + 4), r0 = ld16(p + 5);
+                const uint32_t r7 = (b3 << 8) + b(p + 4), r0 = b16(p + 5);
                 p += 7;
                 if (qs[a] > int32_t(b2)) {  // L_041BF35C
                     p += r0;
@@ -258,7 +262,8 @@ void append(Cpu* c, uint32_t array, const std::vector<uint32_t>& keys) {
     }
 }
 
-thread_local int t_inGame = 0;  // the game's code runs (check mode): its own recursive calls stay the game's
+thread_local int t_inGame = 0;
+thread_local std::vector<uint32_t> t_keys;  // the game's code runs (check mode): its own recursive calls stay the game's
 
 }  // namespace
 
@@ -270,15 +275,40 @@ extern "C" void hook_041BEDAC(Cpu* c) {
         return;
     }
     if (m == 2) {
-        Walk w;
+        Walk w(t_keys);
         const uint32_t r3 = c->r[3], r4 = c->r[4], r5 = c->r[5], r6 = c->r[6];
-        const bool ok = run_native(c, w);
-        c->r[3] = r3, c->r[4] = r4, c->r[5] = r5, c->r[6] = r6;
+        static std::atomic<uint64_t> hostNs{0}, gameNs{0};
+        // (timed one after the other, in turns first, so neither gets the other's warm caches every time)
+        static std::atomic<uint64_t> turn{0};
+        const bool hostFirst = (turn.fetch_add(1) & 1) == 0;
         const uint32_t array = ld32(r3);
         const uint32_t before = ld32(array + 4);
-        t_inGame++;
-        f_041BEDAC_orig(c);
-        t_inGame--;
+        bool ok = false;
+        uint64_t hNs = 0, gNs = 0;
+        const auto host = [&] {
+            const auto t0 = std::chrono::steady_clock::now();
+            ok = run_native(c, w);
+            hNs = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
+            c->r[3] = r3, c->r[4] = r4, c->r[5] = r5, c->r[6] = r6;
+        };
+        const auto game = [&] {
+            const auto t0 = std::chrono::steady_clock::now();
+            t_inGame++;
+            f_041BEDAC_orig(c);
+            t_inGame--;
+            gNs = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
+        };
+        if (hostFirst) { host(); game(); }
+        else {
+            const Cpu saved = *c;
+            game();
+            const Cpu after = *c;
+            *c = saved;
+            host();
+            *c = after;
+        }
+        hostNs += hNs;
+        gameNs += gNs;
         const uint32_t after = ld32(array + 4), data = ld32(array);
         static std::atomic<uint64_t> calls{0}, bad{0}, skipped{0};
         const uint64_t n = calls.fetch_add(1) + 1;
@@ -291,11 +321,12 @@ extern "C" void hook_041BEDAC(Cpu* c) {
                     (unsigned long long)n, after - before, w.keys.size(), r5, r6);
         }
         if (n % 5000 == 0)
-            LOG("[havok] OBB check: %llu calls, %llu differ, %llu not done on the host", (unsigned long long)n,
-                (unsigned long long)bad.load(), (unsigned long long)skipped.load());
+            LOG("[havok] OBB check: %llu calls, %llu differ, %llu not done on the host; time: game %.2f us, host %.2f us a "
+                "call (host walk without the appends)", (unsigned long long)n, (unsigned long long)bad.load(),
+                (unsigned long long)skipped.load(), gameNs.load() / 1e3 / double(n), hostNs.load() / 1e3 / double(n));
         return;
     }
-    Walk w;
+    Walk w(t_keys);
     if (!run_native(c, w)) {
         f_041BEDAC_orig(c);
         return;
