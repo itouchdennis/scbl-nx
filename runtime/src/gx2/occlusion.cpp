@@ -64,6 +64,15 @@ uint32_t guest_begin(uint32_t data) {
     return q.generation;
 }
 
+// (scbl-nx) the answer for a query whose own result has not come yet: its last result, but never "hidden". With the
+// game's code faster, 59% of the queries in a lamp-lit room were answered before their result (13% before), and a lamp
+// whose last result was 0 went black for that frame: it flickered with every move (2026-11-30). In doubt a light is
+// drawn. SCBL_QUERY_STALE_VISIBLE=0: the last result as it was.
+static uint64_t stale_answer(uint64_t last) {
+    static const bool visible = !(getenv("SCBL_QUERY_STALE_VISIBLE") && *getenv("SCBL_QUERY_STALE_VISIBLE") == '0');
+    return visible && last == 0 ? 0x10000 : last;
+}
+
 bool guest_result(uint32_t data, uint64_t& samples, bool* first_miss) {
     std::lock_guard<std::mutex> lk(g_mutex);
     auto it = g_queries.find(data);
@@ -71,7 +80,7 @@ bool guest_result(uint32_t data, uint64_t& samples, bool* first_miss) {
     Query& q = it->second;
     if (!q.ready) {
         if (q.answered) {  // (scbl-nx) answered already: the same answer until its own result comes
-            samples = q.last;
+            samples = stale_answer(q.last);
             return true;
         }
         // (scbl-nx) not there yet: the query's last result at once (WWHD_QUERY_STALE=0: wait as before). Blacklist
@@ -83,7 +92,7 @@ bool guest_result(uint32_t data, uint64_t& samples, bool* first_miss) {
             q.polls++;
             q.answered = true;
             g_stale++;
-            samples = q.last;
+            samples = stale_answer(q.last);
             return true;
         }
         // a query whose draws never come back (a renderer path without queries, a lost submission) must not stall a
