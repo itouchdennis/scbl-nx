@@ -1294,7 +1294,10 @@ static int forced_prio(const std::string& name) {
         const char* e = getenv("SCBL_THREAD_PRIO");
         // (AnimThread1 stays at 16 below the main thread's 15: at 14 it took core 1 from the main thread 17% of the
         // time, also for jobs the main thread was not waiting for; Particles goes to 17 instead, 2026-11-30)
-        std::string spec = e ? e : "Blacklist::AnimThread2=14,Blacklist::Particles=17";
+        // (AnimThread2 at 11, above the game's rendering thread (12) on core 0: at 14 it waited 18-21% of the time for
+        // its core while the main thread waited ~23% for its jobs; the rendering thread itself waits ~50% for the main
+        // thread, 2026-11-30)
+        std::string spec = e ? e : "Blacklist::AnimThread2=11,Blacklist::Particles=17";
         if (spec == "0") return l;
         size_t pos = 0;
         while (pos < spec.size()) {
