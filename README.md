@@ -67,6 +67,36 @@ memory: with less than 16 GB of RAM limit the parallel jobs, e.g. `ninja -C buil
 After a change to the runtime only `ninja -C build/switch` is needed. After a change to the recompiler
 (`tools/recomp/`), run step 2 again into a fresh directory and rebuild.
 
+### Faster: a profile-guided build (PGO, optional)
+
+A profile-guided build is a few percent faster on every core: you first play a slow, instrumented build for a while,
+it writes how often each part of the code ran to the SD card, and the compiler then lays out and optimises the code
+for what you played. It helps wherever the same code runs (fights, AI, physics, animation are the same everywhere),
+not only in the scenes you played; code that never ran is optimised as in a normal build. Release builds and the
+Docker builder are not profile-guided. Every profile is your own: it is made from your build and your play, so do not
+share it.
+
+```sh
+# 1. The training build (instrumented: noticeably slower, and about 60 MB bigger)
+cmake -S . -B build/switch-pgo-gen -G Ninja -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_TOOLCHAIN_FILE=$DEVKITPRO/cmake/Switch.cmake -DSCBL_PGO=GEN
+ninja -C build/switch-pgo-gen    # -> build/switch-pgo-gen/scbl.nro, copy it to sdmc:/switch/scbl/scbl.nro
+
+# 2. Play it for 5-10 minutes in the scenes you want faster (fights with several enemies, busy rooms). It writes
+#    its counters to sdmc:/switch/scbl/pgo/ every 5 minutes, and when you hold both sticks in (L3+R3) for a second
+#    (about a minute of writing while the game goes on). Stop before ~10 minutes: the training build runs out of
+#    memory after that. Remove or rename an older sdmc:/switch/scbl/pgo/ first: a profile fits only the code it was
+#    made from.
+
+# 3. Copy the folder sdmc:/switch/scbl/pgo/ (its .gcda files) to build/pgo/, then build with it
+cmake -S . -B build/switch-pgo-use -G Ninja -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_TOOLCHAIN_FILE=$DEVKITPRO/cmake/Switch.cmake -DSCBL_PGO=USE
+ninja -C build/switch-pgo-use    # -> build/switch-pgo-use/scbl.nro, the one to play
+```
+
+Both builds use the same generated code (`build/gen`). After pulling a new version, or after a change to the code,
+train again: an old profile does not match the new code (the build still works, it is just not optimised).
+
 ## Install on the Switch
 
 The SD card must end up like this:
