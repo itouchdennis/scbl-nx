@@ -115,6 +115,7 @@ struct HostThread {
     uint32_t entry = 0, argc = 0, argv = 0;
     uint32_t core = 1;  // emulated core this thread is bound to (for OSGetCoreId)
     int moved_core = -1;  // (scbl-nx) SCBL_THREAD_CORES: the core this thread keeps whatever affinity the game sets
+    int forced_prio = -1000;  // (scbl-nx) SCBL_THREAD_PRIO: the priority this thread keeps whatever the game sets
 #ifdef _WIN32
     HANDLE pt = nullptr;
 #else
@@ -1089,6 +1090,7 @@ static HostThread* create_thread(uint32_t t, uint32_t entry, uint32_t argc, uint
     ht->cpu.thread = ht;
     ht->core = core_from_affinity(attr, t_self ? t_self->core : 1);
     ht->moved_core = -1;
+    ht->forced_prio = -1000;
     ht->cpu.core = ht->core;
     ht->prio = prio;
     // Publish normal construction before insertion. Service initialization
@@ -1278,9 +1280,44 @@ static int moved_core(const std::string& name) {
         if (n == name) return core;
     return -1;
 }
+// (scbl-nx) threads given another priority by name. An event trace of a fight (2026-11-29): the main thread waited 65%
+// of the time, ~36% of it for AnimThread1's animation jobs (CAnimMgr::Tick_Do / Tick_Prepare), and AnimThread2's;
+// AnimThread1 shares core 1 with Particles at the same priority (16), so while the main thread waited for its jobs
+// they took turns every time slice; AnimThread2 (priority 25) on core 2 runs after every other thread there. Above
+// them, the jobs the main thread waits for run first. SCBL_THREAD_PRIO="name=prio,..." (0: none; lower runs first)
+static int forced_prio(const std::string& name) {
+    static const std::vector<std::pair<std::string, int>> list = [] {
+        std::vector<std::pair<std::string, int>> l;
+        const char* e = getenv("SCBL_THREAD_PRIO");
+        std::string spec = e ? e : "Blacklist::AnimThread1=14,Blacklist::AnimThread2=14";
+        if (spec == "0") return l;
+        size_t pos = 0;
+        while (pos < spec.size()) {
+            size_t end = spec.find(',', pos);
+            if (end == std::string::npos) end = spec.size();
+            const std::string item = spec.substr(pos, end - pos);
+            if (size_t eq = item.rfind('='); eq != std::string::npos && eq + 1 < item.size()) {
+                const int p = atoi(item.c_str() + eq + 1);
+                if (p >= 0 && p <= 31) l.emplace_back(item.substr(0, eq), p);
+            }
+            pos = end + 1;
+        }
+        return l;
+    }();
+    for (const auto& [n, prio] : list)
+        if (n == name) return prio;
+    return -1000;
+}
 HLE(coreinit, OSSetThreadName) {
     st32(arg(c, 0) + osthread::kName, arg(c, 1));
     const std::string name = arg(c, 1) ? mem::read_cstr(arg(c, 1)) : std::string();
+    if (const int prio = name.empty() ? -1000 : forced_prio(name); prio != -1000) {
+        if (HostThread* ht = host_thread(arg(c, 0))) {
+            LOG("[thread] \"%s\" priority %d -> %d (SCBL_THREAD_PRIO)", name.c_str(), ht->prio, prio);
+            ht->forced_prio = prio;
+            ht->prio = prio;  // (applies at its next schedule)
+        }
+    }
     const int core = name.empty() ? -1 : moved_core(name);
     if (core < 0) return;
     if (HostThread* ht = host_thread(arg(c, 0)); ht && ht->core != uint32_t(core)) {
@@ -2737,7 +2774,7 @@ HLE(coreinit, OSSetThreadPriority) {
     int prio = (int)arg(c, 1);
     st32(t + osthread::kBasePrio, prio);
     st32(t + osthread::kEffPrio, prio);
-    if (HostThread* ht = host_thread(t)) ht->prio = prio;  // applies at its next schedule
+    if (HostThread* ht = host_thread(t)) ht->prio = ht->forced_prio != -1000 ? ht->forced_prio : prio;  // applies at its next schedule
     ret(c, 1);
 }
 HLE(coreinit, OSGetThreadAffinity) { ret(c, ld32(arg(c, 0) + osthread::kAffinity) & 7); }
