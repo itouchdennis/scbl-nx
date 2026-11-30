@@ -75,6 +75,7 @@ import ppc2c
 import crlive
 import leaflocal
 import rawstore
+import stackplain
 
 
 class _Output(io.StringIO):
@@ -113,6 +114,8 @@ NONLEAF = ppc2c.pass_on("WWHD_RECOMP_NONLEAF")
 GQR_STATIC = ppc2c.pass_on("WWHD_RECOMP_GQR")
 # lfs -> stfs copies store the loaded word, bit-identical (rawstore.py): on unless WWHD_RECOMP_RAWSTORE=0
 RAWSTORE = ppc2c.pass_on("WWHD_RECOMP_RAWSTORE")
+# (scbl-nx) stack accesses plain (stackplain.py): on unless WWHD_RECOMP_STACKPLAIN=0
+STACKPLAIN = os.environ.get("WWHD_RECOMP_STACKPLAIN", "1") != "0"
 
 
 def unknown_build_message(path):
@@ -374,6 +377,8 @@ class Recompiler(fork_passes.ForkPasses):  # (this fork)
             body, raws = rawstore.transform(body, self.labels, self.sites)
             self.raw_stores += sum(1 for _, _, s in body if "st32(ea, fw" in s)
             self.single_stores += sum(1 for _, _, s in body if "st32(ea, f32_as_u32((float)" in s)
+        if STACKPLAIN:  # (scbl-nx) the stack frame's accesses plain (stackplain.py)
+            body = [(a, w, stackplain.transform(s)) for a, w, s in body]
         # restrict: guest memory never aliases the register file, so the compiler may keep
         # registers in host registers across guest loads/stores
         hooked = start in self.hooks
