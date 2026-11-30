@@ -279,6 +279,46 @@ static std::atomic<PpcFunc> g_slot_table[kSlotSize / 4];
 static std::atomic<PpcFunc> g_host_table[kHostSize / 8];
 static std::unordered_map<uint32_t, PpcFunc> g_other;
 static std::shared_mutex g_other_mutex;
+// (scbl-nx) the game's functions above the text table (Blacklist's code reaches past 0x05000000, the table covers
+// 16 MiB from 0x02000000: Havok, AI, animation, audio...): a lock-free open-addressing table made once at init, read
+// without a lock. Before, every indirect call there took g_other_mutex's shared lock, and on the Switch each unlock
+// was a kernel call (pthread_rwlock_unlock's broadcast): ~4% of the main thread's time in a fight (2026-11-30)
+static uint32_t* g_far_keys;
+static std::atomic<PpcFunc>* g_far_funcs;
+static uint32_t g_far_mask;
+static inline uint32_t far_hash(uint32_t addr) { return (addr >> 2) * 0x9E3779B1u; }
+static std::atomic<PpcFunc>* far_slot(uint32_t addr) {
+    if (!g_far_keys) return nullptr;
+    for (uint32_t i = far_hash(addr) & g_far_mask;; i = (i + 1) & g_far_mask) {
+        const uint32_t k = g_far_keys[i];
+        if (k == addr) return &g_far_funcs[i];
+        if (k == 0) return nullptr;
+    }
+}
+static void build_far_table() {
+    uint32_t n = 0;
+    for (unsigned i = 0; i < g_recomp_func_count; i++)
+        if (g_recomp_funcs[i].addr - kTextBase >= kTextSize) n++;
+    if (!n) return;
+    uint32_t size = 1;
+    while (size < n * 2) size <<= 1;
+    uint32_t* keys = (uint32_t*)calloc(size, sizeof(uint32_t));
+    auto* funcs = new std::atomic<PpcFunc>[size];
+    for (uint32_t i = 0; i < size; i++) funcs[i].store(nullptr, std::memory_order_relaxed);
+    const uint32_t mask = size - 1;
+    for (unsigned i = 0; i < g_recomp_func_count; i++) {
+        const uint32_t a = g_recomp_funcs[i].addr;
+        if (a - kTextBase < kTextSize || a == 0) continue;
+        uint32_t j = far_hash(a) & mask;
+        while (keys[j] && keys[j] != a) j = (j + 1) & mask;
+        keys[j] = a;
+        funcs[j].store(g_recomp_funcs[i].fn, std::memory_order_relaxed);
+    }
+    g_far_funcs = funcs;
+    g_far_mask = mask;
+    std::atomic_thread_fence(std::memory_order_release);
+    g_far_keys = keys;
+}
 static std::atomic<uint32_t> g_next_host{mem::kHleFuncBase};
 static std::unordered_map<uint32_t, std::string> g_host_names;
 
@@ -287,6 +327,12 @@ void init() {
     if(!native_text_seal.begin_initialize())return;
     g_text_table = (PpcFunc*)calloc(kTextSize / 4, sizeof(PpcFunc));
     for (unsigned i = 0; i < g_recomp_func_count; i++) set(g_recomp_funcs[i].addr, g_recomp_funcs[i].fn);
+    build_far_table();
+    if (g_far_keys) {  // (the far table holds them now)
+        std::unique_lock lk(g_other_mutex);
+        for (auto it = g_other.begin(); it != g_other.end();)
+            it = far_slot(it->first) ? g_other.erase(it) : std::next(it);
+    }
     // imported functions are reachable through their import slot addresses
     for (unsigned i = 0; i < g_recomp_import_count; i++)
         if (g_recomp_imports[i].is_func) set(g_recomp_imports[i].slot, g_recomp_imports[i].fn);
@@ -301,6 +347,7 @@ void set(uint32_t addr, PpcFunc fn) {
     }
     if (addr - kSlotBase < kSlotSize && !(addr & 3)) { g_slot_table[(addr - kSlotBase) >> 2] = fn; return; }
     if (addr - mem::kHleFuncBase < kHostSize && !(addr & 7)) { g_host_table[(addr - mem::kHleFuncBase) >> 3] = fn; return; }
+    if (auto* slot = far_slot(addr)) { slot->store(fn, std::memory_order_relaxed); return; }
     std::unique_lock lk(g_other_mutex);
     g_other[addr] = fn;
 }
@@ -318,6 +365,7 @@ PpcFunc lookup(uint32_t addr) {
     if (addr - kSlotBase < kSlotSize && !(addr & 3)) return g_slot_table[(addr - kSlotBase) >> 2].load(std::memory_order_relaxed);
     if (addr - mem::kHleFuncBase < kHostSize && !(addr & 7))
         return g_host_table[(addr - mem::kHleFuncBase) >> 3].load(std::memory_order_relaxed);
+    if (auto* slot = far_slot(addr)) return slot->load(std::memory_order_relaxed);
     std::shared_lock lk(g_other_mutex);
     auto it = g_other.find(addr);
     return it == g_other.end() ? nullptr : it->second;
