@@ -10,3 +10,5 @@
 04E6A540
 # (scbl-nx) Details::BuildShadowParams: the shadow map size (SCBL_SHADOW_SIZE): runtime/src/scbl/graphics_options.cpp
 021A9F50
+# (scbl-nx) Havok MOPP queries as host code (SCBL_NATIVE_MOPP): runtime/src/scbl/havok_native.cpp
+041BEDAC
