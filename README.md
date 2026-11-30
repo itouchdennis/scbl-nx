@@ -77,7 +77,7 @@ Docker builder are not profile-guided. Every profile is your own: it is made fro
 share it.
 
 ```sh
-# 1. The training build (instrumented: noticeably slower, and about 50 MB bigger)
+# 1. The training build (instrumented: noticeably slower, and about 60 MB bigger)
 cmake -S . -B build/switch-pgo-gen -G Ninja -DCMAKE_BUILD_TYPE=Release \
       -DCMAKE_TOOLCHAIN_FILE=$DEVKITPRO/cmake/Switch.cmake -DSCBL_PGO=GEN
 ninja -C build/switch-pgo-gen    # -> build/switch-pgo-gen/scbl.nro, copy it to sdmc:/switch/scbl/scbl.nro
