@@ -8,3 +8,5 @@
 0206E740
 # (scbl-nx) Dare audio: the IMA ADPCM stream decoder as host code: runtime/src/scbl/audio_native.cpp (SCBL_NATIVE_AUDIO=0: the game's)
 04E6A540
+# (scbl-nx) Details::BuildShadowParams: the shadow map size (SCBL_SHADOW_SIZE): runtime/src/scbl/graphics_options.cpp
+021A9F50
