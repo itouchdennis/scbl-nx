@@ -15,12 +15,12 @@ namespace {
 void (*g_pull)(int16_t*, uint32_t) = nullptr;
 
 // audout plays 48 kHz stereo s16 natively: a thread keeps four page-aligned buffers queued
-// (scbl-nx) SCBL_AUDOUT_FRAMES (64-1024, default 256): each buffer's size. Four queued buffers are this much latency
+// (scbl-nx) SCBL_AUDOUT_FRAMES (64-1024, default 128): each buffer's size. Four queued buffers are this much latency
 // on top of the ring's (WWHD_AUDIO_LATENCY_MS): with 1024 that was 85 ms, and every sound came ~200 ms after
 // what it belongs to (Sam's landing, doors), 2026-12-01
 const uint32_t kBufferFrames = [] {
     const char* e = getenv("SCBL_AUDOUT_FRAMES");
-    const int n = e && atoi(e) > 0 ? atoi(e) : 256;
+    const int n = e && atoi(e) > 0 ? atoi(e) : 128;
     return uint32_t(n < 64 ? 64 : n > 1024 ? 1024 : n) & ~15u;
 }();
 void audout_thread() {
