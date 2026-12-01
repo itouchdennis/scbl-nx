@@ -514,7 +514,7 @@ std::atomic<bool> g_gamepadView{true};  // the GamePad picture (the controller a
 // in env.txt or the pause menu's row (scbl/settings_menu.cpp)
 std::atomic<bool> g_fsr{[] {
     const char* e = getenv("SCBL_FSR");
-    return e && atoi(e) != 0;
+    return !(e && *e && atoi(e) == 0);  // (on unless SCBL_FSR=0, 2026-12-01)
 }()};
 std::atomic<bool> g_gamepadPip{false};  // the GamePad picture in a corner of the TV's (gfxsw::gamepad_pip)
 // FSR's taps expect values in 0..1 and the exposure after them (present_fsh.glsl): UNORM and sRGB pictures only.
@@ -631,10 +631,9 @@ bool capturing() { return R.frame + 1 == g_captureFrame; }
 // WWHD_DYNAMIC_RES (on unless =0; gfx/gl's semantics): dynamic resolution needs the GPU passes' idle time
 bool dynamic_res_requested() {
     static const bool on = [] {
-        // (scbl-nx) off unless asked for (WWHD_DYNAMIC_RES=1, or 0.x for the lowest factor): the user's choice,
-        // 2026-12-01 (a lower resolution in the heaviest rooms was not worth its blur)
+        // (scbl-nx) on unless WWHD_DYNAMIC_RES=0 (with FSR 1 for its upscale, both the defaults since 2026-12-01)
         const char* e = getenv("WWHD_DYNAMIC_RES");
-        return e && *e && atof(e) > 0.0;
+        return !(e && *e && atof(e) <= 0.0);
     }();
     return on;
 }

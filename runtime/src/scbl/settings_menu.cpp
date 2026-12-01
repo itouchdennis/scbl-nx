@@ -77,10 +77,11 @@ std::vector<Setting>& settings() {
         // the current values: from the environment (env.txt)
         for (Setting& st : v) {
             const char* e = getenv(st.key);
-            st.current = 0;
+            // (unset: the runtime's default, on for dynamic resolution and FSR 1)
+            st.current = (!strcmp(st.key, "WWHD_DYNAMIC_RES") || !strcmp(st.key, "SCBL_FSR")) ? 1 : 0;
             for (size_t i = 0; e && i < st.envValues.size(); i++)
                 if (atoi(e) == atoi(st.envValues[i])) st.current = int(i);
-            if (e && !strcmp(st.key, "WWHD_DYNAMIC_RES") && atof(e) > 0) st.current = 1;
+            if (e && *e && !strcmp(st.key, "WWHD_DYNAMIC_RES")) st.current = atof(e) > 0 ? 1 : 0;
         }
         return v;
     }();
