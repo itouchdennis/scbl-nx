@@ -4,6 +4,7 @@
 // up once their submissions have completed. Blacklist hides its light coronas and lens flares with them: answering
 // "visible" lit every corona, also behind walls.
 #pragma once
+#include <cstddef>
 #include <cstdint>
 
 namespace occlusion {
