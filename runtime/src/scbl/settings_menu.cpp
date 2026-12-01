@@ -26,6 +26,7 @@ void set_fps_counter(int mode);
 void set_dynamic_res(bool on);
 }
 namespace frame_pacing { void set_mode(int m); }  // gfx/deko/frame_pacing.cpp
+namespace gfxsw { void set_fsr(bool on); }        // gfx/deko/backend.cpp
 #define SCBL_LIVE(x) x
 #else
 #define SCBL_LIVE(x)  // (the Vulkan renderer: at the next start)
@@ -68,6 +69,8 @@ std::vector<Setting>& settings() {
                      [](int i) { (void)i; SCBL_LIVE(frame_pacing::set_mode(i == 1 ? 0 : 1)); }});
         v.push_back({"WWHD_DYNAMIC_RES", "DYNAMISCHE AUFLÖSUNG", "DYNAMIC RESOLUTION", {{"AUS", "OFF"}, {"AN", "ON"}},
                      {"0", "1"}, 0, [](int i) { (void)i; SCBL_LIVE(gfxdk::set_dynamic_res(i == 1)); }});
+        v.push_back({"SCBL_FSR", "SKALIERUNG", "UPSCALING", {{"LINEAR", "LINEAR"}, {"FSR 1", "FSR 1"}}, {"0", "1"}, 0,
+                     [](int i) { (void)i; SCBL_LIVE(gfxsw::set_fsr(i == 1)); }});
         v.push_back({"SCBL_SHADOW_SIZE", "SCHATTEN (NEUSTART)", "SHADOWS (RESTART)",
                      {{"ORIGINAL", "ORIGINAL"}, {"MITTEL", "MEDIUM"}, {"NIEDRIG", "LOW"}}, {"880", "640", "512"}, 0,
                      nullptr});

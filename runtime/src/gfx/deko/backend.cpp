@@ -510,7 +510,12 @@ struct PresentUbo {  // present_fsh.glsl, std140
 // GamePad picture is not the one shown
 std::atomic<int> g_padRect[4] = {0, 0, 0, 0};
 std::atomic<bool> g_gamepadView{true};  // the GamePad picture (the controller acts as the GamePad by default)
-std::atomic<bool> g_fsr{false};  // FSR 1's EASU for a picture smaller than the window (gfxsw::fsr)
+// FSR 1's EASU for a picture smaller than the window, RCAS sharpening at its size (gfxsw::fsr); (scbl-nx) SCBL_FSR=1
+// in env.txt or the pause menu's row (scbl/settings_menu.cpp)
+std::atomic<bool> g_fsr{[] {
+    const char* e = getenv("SCBL_FSR");
+    return e && atoi(e) != 0;
+}()};
 std::atomic<bool> g_gamepadPip{false};  // the GamePad picture in a corner of the TV's (gfxsw::gamepad_pip)
 // FSR's taps expect values in 0..1 and the exposure after them (present_fsh.glsl): UNORM and sRGB pictures only.
 // (FormatInfo::FLOAT is the type the shader sees: UNORM, SNORM and float formats alike)

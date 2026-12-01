@@ -10,7 +10,7 @@ scbl-nx is a fork of [SwitchWakerHD](https://github.com/centollOS/SwitchWakerHD)
 renderer it builds on. Licensed under the MPL-2.0 (see [LICENSE](LICENSE)).
 
 > **Settings:** the most useful ones are in the game's own pause menu: **Settings > Graphics & UI**, at the end of the
-> list: FPS counter, frame rate (30 / 60), dynamic resolution and shadows. Every option is also a line in a small
+> list: FPS counter, frame rate (30 / 60), dynamic resolution, upscaling (FSR 1) and shadows. Every option is also a line in a small
 > text file on the SD card, **`sdmc:/switch/scbl/env.txt`** (the menu writes its choices there too); see
 > [Options (env.txt)](#options-envtxt) for every option and its default.
 >
@@ -161,6 +161,7 @@ SCBL_SHOW_FPS=1
 | `SCBL_FPS` | `30`, `60` | `30` | Frame-rate target: the game is locked to 30 fps by default. `60` lets it run above that where the console keeps up (frame pacing is less even then); only recommended for V2 consoles (Mariko) with a high CPU clock. |
 | `SCBL_SHOW_FPS` | `0`, `1`, `2` | `0` (off) | Frame rate in the top-left corner; `2` also shows the render thread's and the GPU's load. |
 | `WWHD_DYNAMIC_RES` | `0`, `1`, or `0.5`-`0.95` | `0` (off) | Dynamic resolution: lowers the rendering resolution when the GPU falls behind (`1`: down to 0.75; a number below 1: down to that). Off by default: the picture stays sharp at 1280x720. |
+| `SCBL_FSR` | `0`, `1` | `0` (off) | AMD FSR 1 for the picture: its edge-adaptive upscale (EASU) when dynamic resolution renders below 1280x720, otherwise a light sharpening (RCAS). Also in the pause menu (Upscaling). |
 | `SCBL_SHADOW_SIZE` | `256` to `2048` (pixels) | `880` (the game's own) | Size of the shadow map. Smaller is faster in shadowed and lamp-lit scenes, with blockier shadow edges: `640` costs little in looks, `512` is the fastest that still looks reasonable. |
 | `SCBL_THREAD_CORES` | `0`, or `name=core,...` | AnimThread1 to core 1; with the fourth core also AnimThread2 to core 0 | Which of the game's threads run on which emulated core; `0` turns the move off. |
 | `SCBL_THREAD_PRIO` | `0`, or `name=priority,...` (lower runs first) | AnimThread2 at 11, Particles at 17 | Priorities of the game's threads; the default lets the animation jobs the main thread waits for run before the particles. `0` keeps the game's own. |
