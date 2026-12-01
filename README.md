@@ -152,7 +152,6 @@ Options go into the text file **`sdmc:/switch/scbl/env.txt`** on the SD card (cr
 ```
 WWHD_LANGUAGE=3
 SCBL_SHOW_FPS=1
-WWHD_DYNAMIC_RES=0
 ```
 
 | Option | Values | Default | What it does |
@@ -160,7 +159,7 @@ WWHD_DYNAMIC_RES=0
 | `WWHD_LANGUAGE` | `1` English, `2` French, `3` German, `4` Italian, `5` Spanish, `8` Dutch | the Switch's language | The game's language (text and voice). |
 | `SCBL_FPS` | `30`, `60` | `30` | Frame-rate target: the game is locked to 30 fps by default. `60` lets it run above that where the console keeps up (frame pacing is less even then); only recommended for V2 consoles (Mariko) with a high CPU clock. |
 | `SCBL_SHOW_FPS` | `0`, `1`, `2` | `0` (off) | Frame rate in the top-left corner; `2` also shows the render thread's and the GPU's load. |
-| `WWHD_DYNAMIC_RES` | `0`, `1` | `1` (on) | Dynamic resolution: lowers the rendering resolution when the GPU falls behind. `0` keeps 1280x720 always (sharper, a little slower in heavy scenes). |
+| `WWHD_DYNAMIC_RES` | `0`, `1`, or `0.5`-`0.95` | `0` (off) | Dynamic resolution: lowers the rendering resolution when the GPU falls behind (`1`: down to 0.75; a number below 1: down to that). Off by default: the picture stays sharp at 1280x720. |
 | `SCBL_SHADOW_SIZE` | `256` to `2048` (pixels) | `880` (the game's own) | Size of the shadow map. Smaller is faster in shadowed and lamp-lit scenes, with blockier shadow edges: `640` costs little in looks, `512` is the fastest that still looks reasonable. |
 | `SCBL_THREAD_CORES` | `0`, or `name=core,...` | AnimThread1 to core 1; with the fourth core also AnimThread2 to core 0 | Which of the game's threads run on which emulated core; `0` turns the move off. |
 | `SCBL_THREAD_PRIO` | `0`, or `name=priority,...` (lower runs first) | AnimThread2 at 11, Particles at 17 | Priorities of the game's threads; the default lets the animation jobs the main thread waits for run before the particles. `0` keeps the game's own. |

@@ -75,6 +75,7 @@ import ppc2c
 import crlive
 import leaflocal
 import rawstore
+import stackplain
 
 
 class _Output(io.StringIO):
@@ -113,6 +114,8 @@ NONLEAF = ppc2c.pass_on("WWHD_RECOMP_NONLEAF")
 GQR_STATIC = ppc2c.pass_on("WWHD_RECOMP_GQR")
 # lfs -> stfs copies store the loaded word, bit-identical (rawstore.py): on unless WWHD_RECOMP_RAWSTORE=0
 RAWSTORE = ppc2c.pass_on("WWHD_RECOMP_RAWSTORE")
+# (scbl-nx) stack accesses plain (stackplain.py): on unless WWHD_RECOMP_STACKPLAIN=0
+STACKPLAIN = os.environ.get("WWHD_RECOMP_STACKPLAIN", "1") != "0"
 
 
 def unknown_build_message(path):
@@ -396,6 +399,8 @@ class Recompiler(fork_passes.ForkPasses):  # (this fork)
         if raws:
             out.append("    uint32_t %s;" % ", ".join("fw%d" % n for n in sorted(raws)))
         body, tail_wb, sites_done = self.fork_locals(start, hooked, body, out)  # (this fork)
+        if STACKPLAIN:  # (scbl-nx) the stack frame's accesses plain (stackplain.py), on the final text (r1 or c->r[1])
+            body = [(a, w, stackplain.transform(s)) for a, w, s in body]
         if not self.fork_frame_free(body):  # (this fork) a function that calls has its frame anyway: the plain check is smaller
             out[enter_at] = "    PPC_ENTER(0x%08Xu);" % start
         for a, w, s in body:

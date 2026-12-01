@@ -382,6 +382,34 @@ static inline double ldf64(uint32_t ea) { return u64_as_f64(ld64(ea)); }
 static inline void stf32(uint32_t ea, double d) { st32(ea, ppc_stfs_bits(snan_chk64(d, ea, 1))); }
 static inline void stf64(uint32_t ea, double d) { st64(ea, f64_as_u64(d)); }
 
+/* (scbl-nx) Stack accesses (the recompiler's stackplain pass: every load and store whose address is r1 plus a
+ * constant): plain, not volatile. A guest thread's stack frame is its own, so the compiler may keep a value it just
+ * stored there in a register (the int -> float conversions through r1+8, spills reloaded in the same function) and
+ * combine or reorder these accesses between calls; a call or a fence still orders them, as before. */
+#if defined(WWHD_WRITE_WATCH)
+#define ld8s ld8
+#define ld16s ld16
+#define ld32s ld32
+#define ld64s ld64
+#define st8s st8
+#define st16s st16
+#define st32s st32
+#define st64s st64
+#else
+static inline uint8_t ld8s(uint32_t ea) { return *ppc_ptr(ea); }
+static inline uint16_t ld16s(uint32_t ea) { uint16_t v; memcpy(&v, ppc_ptr(ea), 2); return __builtin_bswap16(v); }
+static inline uint32_t ld32s(uint32_t ea) { uint32_t v; memcpy(&v, ppc_ptr(ea), 4); return __builtin_bswap32(v); }
+static inline uint64_t ld64s(uint32_t ea) { uint64_t v; memcpy(&v, ppc_ptr(ea), 8); return __builtin_bswap64(v); }
+static inline void st8s(uint32_t ea, uint8_t v) { *ppc_ptr(ea) = v; }
+static inline void st16s(uint32_t ea, uint16_t v) { v = __builtin_bswap16(v); memcpy(ppc_ptr(ea), &v, 2); }
+static inline void st32s(uint32_t ea, uint32_t v) { v = __builtin_bswap32(v); memcpy(ppc_ptr(ea), &v, 4); }
+static inline void st64s(uint32_t ea, uint64_t v) { v = __builtin_bswap64(v); memcpy(ppc_ptr(ea), &v, 8); }
+#endif
+static inline double ldf32s(uint32_t ea) { return ppc_lfs_value(snan_chk32(ld32s(ea), ea, 0)); }
+static inline double ldf64s(uint32_t ea) { return u64_as_f64(ld64s(ea)); }
+static inline void stf32s(uint32_t ea, double d) { st32s(ea, ppc_stfs_bits(snan_chk64(d, ea, 1))); }
+static inline void stf64s(uint32_t ea, double d) { st64s(ea, f64_as_u64(d)); }
+
 /* ---- integer helpers ---- */
 static inline uint32_t rotl32(uint32_t v, uint32_t sh) { sh &= 31; return sh ? (v << sh) | (v >> (32 - sh)) : v; }
 

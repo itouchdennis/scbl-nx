@@ -626,8 +626,10 @@ bool capturing() { return R.frame + 1 == g_captureFrame; }
 // WWHD_DYNAMIC_RES (on unless =0; gfx/gl's semantics): dynamic resolution needs the GPU passes' idle time
 bool dynamic_res_requested() {
     static const bool on = [] {
+        // (scbl-nx) off unless asked for (WWHD_DYNAMIC_RES=1, or 0.x for the lowest factor): the user's choice,
+        // 2026-12-01 (a lower resolution in the heaviest rooms was not worth its blur)
         const char* e = getenv("WWHD_DYNAMIC_RES");
-        return !(e && atof(e) == 0.0 && *e == '0');
+        return e && *e && atof(e) > 0.0;
     }();
     return on;
 }
@@ -656,7 +658,9 @@ struct DynamicRes {
         hi = res_scale();
         const char* e = getenv("WWHD_DYNAMIC_RES");
         on = dynamic_res_requested();
-        if (e && atof(e) > 0) lo = std::clamp(float(atof(e)), 0.5f, 1.0f);
+        // (scbl-nx) a value below 1 is the lowest scale; 1 means "on" (the README's 0 / 1): before, 1 made the range
+        // 1.00 to 1.00 and the resolution never changed, 2026-12-01
+        if (e && atof(e) > 0 && atof(e) < 1.0) lo = std::clamp(float(atof(e)), 0.5f, 1.0f);
         loAsked = lo;
         lo = std::min(lo, hi);
         scale = hi;
@@ -738,6 +742,17 @@ struct DynamicRes {
             lastUp = 0;
             idleSamples = 0;
             apply(s, "GPU-bound", fps, behindPct);
+            return;
+        }
+        // (scbl-nx) SCBL_DYNRES_HEADROOM=1: a step down also at 30 fps when the GPU is behind at nearly every present: a
+        // GPU that never catches up returns the game's occlusion queries too late (95% of them in a lamp-lit
+        // stairwell): lights and flares answered from another frame, 2026-12-01
+        static const bool headroom = getenv("SCBL_DYNRES_HEADROOM") && *getenv("SCBL_DYNRES_HEADROOM") == '1';
+        if (headroom && behindPct >= 95 && scale > lo && (!lastDown || now - lastDown >= 2'000'000'000ull)) {
+            lastDown = calmSince = now;
+            lastUp = 0;
+            idleSamples = 0;
+            apply(std::max(lo, step_down(scale)), "GPU saturated", fps, behindPct);
             return;
         }
         if (behindPct > 10) {
