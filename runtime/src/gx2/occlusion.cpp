@@ -91,7 +91,18 @@ static uint64_t stale_answer(uint64_t last, uint8_t seen, uint64_t lastVisible, 
     // the flares (everything else the game waits for): visible only when its last two results were, with the smaller
     // of the two. With the last one alone, Sam's goggles glowed through his head for a frame after the camera turned
     // behind him, and too bright (the samples of another view), 2026-12-01
-    if (lights && !t_lightQueries) return (seen & 0x3) == 0x3 ? (last < before ? last : before) : 0;
+    // SCBL_QUERY_FLARES: two (default, as above), last (the last result), hidden (a late flare is not drawn)
+    static const int flares = [] {
+        const char* e = getenv("SCBL_QUERY_FLARES");
+        if (e && *e == 'l') return 1;
+        if (e && *e == 'h') return 2;
+        return 0;
+    }();
+    if (lights && !t_lightQueries) {
+        if (flares == 1) return last;
+        if (flares == 2) return 0;
+        return (seen & 0x3) == 0x3 ? (last < before ? last : before) : 0;
+    }
     // (off by default: on the console the B-39 lamp still flickered and Sam's goggles glowed through his head with it,
     // 2026-11-30; SCBL_QUERY_STALE_VISIBLE=1 for tests)
     static const bool visible = getenv("SCBL_QUERY_STALE_VISIBLE") && *getenv("SCBL_QUERY_STALE_VISIBLE") == '1';
