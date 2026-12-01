@@ -626,8 +626,10 @@ bool capturing() { return R.frame + 1 == g_captureFrame; }
 // WWHD_DYNAMIC_RES (on unless =0; gfx/gl's semantics): dynamic resolution needs the GPU passes' idle time
 bool dynamic_res_requested() {
     static const bool on = [] {
+        // (scbl-nx) off unless asked for (WWHD_DYNAMIC_RES=1, or 0.x for the lowest factor): the user's choice,
+        // 2026-12-01 (a lower resolution in the heaviest rooms was not worth its blur)
         const char* e = getenv("WWHD_DYNAMIC_RES");
-        return !(e && atof(e) == 0.0 && *e == '0');
+        return e && *e && atof(e) > 0.0;
     }();
     return on;
 }

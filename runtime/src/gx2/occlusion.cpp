@@ -83,6 +83,19 @@ uint32_t guest_begin(uint32_t data) {
 thread_local int t_lightQueries = 0;
 int& light_queries_scope() { return t_lightQueries; }
 
+// (scbl-nx) the flares' queries are waited for, as the game does (VisibilityPass WaitForQuery spins until the result
+// is there). ProcessFlareQueryResults stores two results per flare (its visible samples, +0x400, and a second one,
+// +0x38) that the flare's brightness comes from: with one of them from another frame Sam's suit lights flickered,
+// glowed too bright or showed up at the screen's edge (2026-12-01). Only a few flares a frame, sent together: the first
+// wait covers the others. SCBL_QUERY_FLARES=two|last|hidden: answered at once instead.
+static bool flares_wait() {
+    static const bool w = [] {
+        const char* e = getenv("SCBL_QUERY_FLARES");
+        return !(e && *e && *e != 'w');
+    }();
+    return w;
+}
+
 static uint64_t stale_answer(uint64_t last, uint8_t seen, uint64_t lastVisible, uint64_t before) {
     // (scbl-nx) the light and geometry queries: a late one is visible (a light drawn once too often instead of the
     // B-39 tank's lamp going black while the camera turns); the flares keep their last result (Sam's goggles)
@@ -96,7 +109,8 @@ static uint64_t stale_answer(uint64_t last, uint8_t seen, uint64_t lastVisible, 
         const char* e = getenv("SCBL_QUERY_FLARES");
         if (e && *e == 'l') return 1;
         if (e && *e == 'h') return 2;
-        return 0;
+        if (e && *e == 't') return 0;
+        return 3;  // wait (default): see flares_wait()
     }();
     if (lights && !t_lightQueries) {
         if (flares == 1) return last;
@@ -138,7 +152,7 @@ bool guest_result(uint32_t data, uint64_t& samples, bool* first_miss) {
             ++q.polls;
             return false;  // not yet: the game polls again (GX2QueryGetOcclusionResult sleeps 100 us between)
         }
-        if (stale && q.hasLast) {
+        if (stale && q.hasLast && !(flares_wait() && !t_lightQueries)) {
             if (first_miss) *first_miss = q.polls == 0;
             q.polls++;
             q.answered = true;
@@ -171,9 +185,10 @@ bool guest_result(uint32_t data, uint64_t& samples, bool* first_miss) {
         }
         // (scbl-nx) answered as visible, but not done: its own result, when it comes, is the next one's last result
         q.answered = true;
-        q.last = q.hasLast ? q.last : 0x10000;
         g_timedOut++;
-        samples = 0x10000;
+        // (scbl-nx) a flare waited for too long: its last result (visible, 0x10000, made it glare)
+        samples = (!t_lightQueries && q.hasLast) ? q.last : 0x10000;
+        q.last = q.hasLast ? q.last : 0x10000;
         return true;
     }
     samples = q.samples;
