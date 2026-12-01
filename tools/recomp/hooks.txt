@@ -14,3 +14,8 @@
 041BEDAC
 # (scbl-nx) VisibilityPass::ProcessQueryResults: late light queries visible: runtime/src/scbl/visibility_hooks.cpp
 038FAACC
+# (scbl-nx) the port's settings rows in the pause menu (Video and UI): runtime/src/scbl/settings_menu.cpp
+028C8A9C
+02761FB4
+02789464
+027893C8

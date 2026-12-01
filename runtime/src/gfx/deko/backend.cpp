@@ -1721,6 +1721,18 @@ void run_main_loop() {
 
 const DkShader* shader(ShaderId id) { return g_shaderOk[id] ? &g_shaders[id] : nullptr; }
 
+// (scbl-nx) the settings rows in the game's pause menu (scbl/settings_menu.cpp)
+void set_fps_counter(int mode) { g_fpsMode.store(mode, std::memory_order_relaxed); }
+void set_dynamic_res(bool on) {
+    if (!dynamicRes.ready) dynamicRes.setup();
+    dynamicRes.on = on;
+    if (!on && dynamicRes.scale != dynamicRes.hi) {
+        dynamicRes.scale = dynamicRes.hi;
+        set_res_scale(dynamicRes.hi);
+    }
+    LOG("[dk] dynamic resolution %s (settings menu)", on ? "on" : "off");
+}
+
 }  // namespace gfxdk
 
 // ---- gfx/switch_renderer.h
