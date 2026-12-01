@@ -656,7 +656,9 @@ struct DynamicRes {
         hi = res_scale();
         const char* e = getenv("WWHD_DYNAMIC_RES");
         on = dynamic_res_requested();
-        if (e && atof(e) > 0) lo = std::clamp(float(atof(e)), 0.5f, 1.0f);
+        // (scbl-nx) a value below 1 is the lowest scale; 1 means "on" (the README's 0 / 1): before, 1 made the range
+        // 1.00 to 1.00 and the resolution never changed, 2026-12-01
+        if (e && atof(e) > 0 && atof(e) < 1.0) lo = std::clamp(float(atof(e)), 0.5f, 1.0f);
         loAsked = lo;
         lo = std::min(lo, hi);
         scale = hi;
