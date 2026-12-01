@@ -914,6 +914,14 @@ void start_sound_trace(const char* path, double seconds) {
     }
     LOG("[ax] recording sound activity to %s", path);
 }
+// (scbl-nx) a line of the game's own sound calls in the same trace (scbl/sound_trace.cpp), with the same clock
+void sound_trace_note(const char* what, uint32_t a, uint32_t b, uint32_t lr) {
+    FILE* f = sound_trace_file();
+    if (!f) return;
+    fprintf(f, "%10.3f ms  %-10s %s %08X %08X  lr=%08X\n", timebase::now() * 1000.0 / timebase::kTicksPerSec,
+            interp::phase_name(), what, a, b, lr);
+    fflush(f);
+}
 }  // namespace ax
 
 // one line per voice start while the sound trace runs: time, frame phase, voice, sample data, call chain
@@ -959,7 +967,9 @@ static void sound_trace_env() {
     static bool done = false;
     if (done) return;
     done = true;
-    if (const char* e = getenv("WWHD_SOUND_TRACE")) ax::start_sound_trace(e, 60.0);
+    // (scbl-nx) WWHD_SOUND_TRACE_SECONDS: how long (default 60 s from the first voice)
+    const char* secs = getenv("WWHD_SOUND_TRACE_SECONDS");
+    if (const char* e = getenv("WWHD_SOUND_TRACE")) ax::start_sound_trace(e, secs && atof(secs) > 0 ? atof(secs) : 60.0);
 }
 
 HLE(snd_core, AXAcquireVoiceEx) {
