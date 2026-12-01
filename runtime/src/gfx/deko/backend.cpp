@@ -740,6 +740,17 @@ struct DynamicRes {
             apply(s, "GPU-bound", fps, behindPct);
             return;
         }
+        // (scbl-nx) SCBL_DYNRES_HEADROOM=1: a step down also at 30 fps when the GPU is behind at nearly every present: a
+        // GPU that never catches up returns the game's occlusion queries too late (95% of them in a lamp-lit
+        // stairwell): lights and flares answered from another frame, 2026-12-01
+        static const bool headroom = getenv("SCBL_DYNRES_HEADROOM") && *getenv("SCBL_DYNRES_HEADROOM") == '1';
+        if (headroom && behindPct >= 95 && scale > lo && (!lastDown || now - lastDown >= 2'000'000'000ull)) {
+            lastDown = calmSince = now;
+            lastUp = 0;
+            idleSamples = 0;
+            apply(std::max(lo, step_down(scale)), "GPU saturated", fps, behindPct);
+            return;
+        }
         if (behindPct > 10) {
             calmSince = now;
             idleSamples = 0;
