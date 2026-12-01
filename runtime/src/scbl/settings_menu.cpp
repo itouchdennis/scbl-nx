@@ -58,6 +58,8 @@ struct Setting {
     std::vector<const char*> envValues;  // what env.txt gets for each
     int current = 0;
     void (*apply)(int index) = nullptr;  // at once (nullptr: at the next start)
+    const char* key2 = nullptr;          // a second env.txt line the row sets (the resolution row: FSR 1)
+    std::vector<const char*> env2Values;
 };
 
 std::vector<Setting>& settings() {
@@ -68,23 +70,33 @@ std::vector<Setting>& settings() {
                      [](int i) { (void)i; SCBL_LIVE(gfxdk::set_fps_counter(i)); }});
         v.push_back({"SCBL_FPS", "BILDRATE", "FRAME RATE", {{"30 FPS", "30 FPS"}, {"60 FPS", "60 FPS"}}, {"30", "60"}, 0,
                      [](int i) { (void)i; SCBL_LIVE(frame_pacing::set_mode(i == 1 ? 0 : 1)); }});
-        v.push_back({"WWHD_DYNAMIC_RES", "DYNAMISCHE AUFLÖSUNG", "DYNAMIC RESOLUTION", {{"AUS", "OFF"}, {"AN", "ON"}},
-                     {"0", "1"}, 0, [](int i) { (void)i; SCBL_LIVE(gfxdk::set_dynamic_res(i == 1)); }});
-        v.push_back({"SCBL_FSR", "SKALIERUNG", "UPSCALING", {{"LINEAR", "LINEAR"}, {"FSR 1", "FSR 1"}}, {"0", "1"}, 0,
-                     [](int i) { (void)i; SCBL_LIVE(gfxsw::set_fsr(i == 1)); }});
-        v.push_back({"SCBL_FXAA", "KANTENGLÄTTUNG", "ANTI-ALIASING", {{"AUS", "OFF"}, {"AN", "ON"}}, {"0", "1"}, 0,
+        // (at most four rows of the port's: the screen's list has about twelve places, and a longer list scrolled,
+        // after which the game put every row's values one place off, its own rows' too, 2026-12-01)
+        Setting res{"WWHD_DYNAMIC_RES", "AUFLÖSUNG", "RESOLUTION",
+                    {{"NATIV", "NATIVE"}, {"DYNAMISCH", "DYNAMIC"}, {"DYNAMISCH + FSR 1", "DYNAMIC + FSR 1"}}, {"0", "1", "1"}, 2,
+                    [](int i) {
+                        (void)i;
+                        SCBL_LIVE(gfxdk::set_dynamic_res(i >= 1));
+                        SCBL_LIVE(gfxsw::set_fsr(i == 2));
+                    }};
+        res.key2 = "SCBL_FSR";
+        res.env2Values = {"0", "0", "1"};
+        v.push_back(res);
+        v.push_back({"SCBL_FXAA", "KANTENGLÄTTUNG", "ANTI-ALIASING", {{"AUS", "OFF"}, {"AN", "ON"}}, {"0", "1"}, 1,
                      [](int i) { set_game_fxaa(i == 1); }});
-        v.push_back({"SCBL_SHADOW_SIZE", "SCHATTEN (NEUSTART)", "SHADOWS (RESTART)",
-                     {{"ORIGINAL", "ORIGINAL"}, {"NIEDRIGER", "LOWER"}}, {"880", "640"}, 0,
-                     nullptr});
         // the current values: from the environment (env.txt)
         for (Setting& st : v) {
             const char* e = getenv(st.key);
-            // (unset: the runtime's default, on for dynamic resolution and FSR 1)
-            st.current = (!strcmp(st.key, "WWHD_DYNAMIC_RES") || !strcmp(st.key, "SCBL_FSR") || !strcmp(st.key, "SCBL_FXAA")) ? 1 : 0;
-            for (size_t i = 0; e && i < st.envValues.size(); i++)
+            if (!strcmp(st.key, "WWHD_DYNAMIC_RES")) {  // unset: dynamic with FSR 1 (the runtime's defaults)
+                const bool dyn = !(e && *e && atof(e) <= 0.0);
+                const char* f = getenv("SCBL_FSR");
+                const bool fsr = !(f && *f && atoi(f) == 0);
+                st.current = !dyn ? 0 : fsr ? 2 : 1;
+                continue;
+            }
+            if (!e || !*e) continue;  // (the row's default index stays)
+            for (size_t i = 0; i < st.envValues.size(); i++)
                 if (atoi(e) == atoi(st.envValues[i])) st.current = int(i);
-            if (e && *e && !strcmp(st.key, "WWHD_DYNAMIC_RES")) st.current = atof(e) > 0 ? 1 : 0;
         }
         return v;
     }();
@@ -121,12 +133,16 @@ void save_env() {
             while (!l.empty() && (l.back() == '\n' || l.back() == '\r')) l.pop_back();
             bool ours = false;
             for (const Setting& st : settings())
-                if (l.rfind(std::string(st.key) + "=", 0) == 0) ours = true;
+                if (l.rfind(std::string(st.key) + "=", 0) == 0 || (st.key2 && l.rfind(std::string(st.key2) + "=", 0) == 0))
+                    ours = true;
             if (!ours) lines.push_back(l);
         }
         fclose(f);
     }
-    for (const Setting& st : settings()) lines.push_back(std::string(st.key) + "=" + st.envValues[size_t(st.current)]);
+    for (const Setting& st : settings()) {
+        lines.push_back(std::string(st.key) + "=" + st.envValues[size_t(st.current)]);
+        if (st.key2) lines.push_back(std::string(st.key2) + "=" + st.env2Values[size_t(st.current)]);
+    }
     if (FILE* f = fopen(path, "w")) {
         for (const std::string& l : lines) fprintf(f, "%s\n", l.c_str());
         fclose(f);
@@ -163,6 +179,7 @@ void after_change(uint32_t cycler) {
             st.current = sel;
             LOG("[settings] %s = %s (pause menu)", st.key, st.envValues[size_t(sel)]);
             setenv(st.key, st.envValues[size_t(sel)], 1);
+            if (st.key2) setenv(st.key2, st.env2Values[size_t(sel)], 1);
             if (st.apply) st.apply(sel);
             save_env();
             return;
