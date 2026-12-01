@@ -1104,11 +1104,11 @@ void frame_stats() {
         size_t surfBytes = 0, targetBytes = 0, surfCount = 0;
         surface_memory(surfBytes, targetBytes, surfCount);
         STATLOG("[dk] surfaces: %zu (%zu MiB, render targets %zu MiB); uploads %.1f/frame (%.0f KiB/frame, %.1f ms/s); clears "
-            "%.1f ms/s, copies %.1f ms/s (%llu, %llu on the CPU), invalidates %.1f ms/s, scans %.1f ms/s (%llu blits), "
+            "%.1f ms/s, copies %.1f ms/s (%llu, %llu on the CPU, %llu of them as bytes), invalidates %.1f ms/s, scans %.1f ms/s (%llu blits), "
             "feedback copies %llu, rescales %llu; descriptors: %u images, %u samplers in use, %llu + %llu written, sampler "
             "cache %llu hits %llu evictions; hitches %llu",
             surfCount, surfBytes >> 20, targetBytes >> 20, perFrame(p.uploads), kib(p.uploadBytes), ms(p.uploadNs),
-            ms(p.clearNs), ms(p.surfaceCopyNs), (unsigned long long)p.surfaceCopies, (unsigned long long)p.cpuSurfaceCopies,
+            ms(p.clearNs), ms(p.surfaceCopyNs), (unsigned long long)p.surfaceCopies, (unsigned long long)p.cpuSurfaceCopies, (unsigned long long)p.cpuSurfaceCopiesFast,
             ms(p.invalidateNs), ms(p.scanNs), (unsigned long long)p.scanBlits, (unsigned long long)p.feedbackCopies,
             (unsigned long long)p.rescales, ds.imagesUsed, ds.samplersUsed, (unsigned long long)ds.imageWrites,
             (unsigned long long)ds.samplerWrites, (unsigned long long)ds.samplerHits,

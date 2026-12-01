@@ -176,7 +176,7 @@ struct Renderer {
         uint64_t flushNs = 0, flushes = 0, midFrameSubmits = 0, flushesDeferred = 0;
         // surface lane (surfaces.cpp, formats.cpp, descriptors)
         uint64_t uploadNs = 0, uploads = 0, uploadBytes = 0;
-        uint64_t clearNs = 0, clears = 0, surfaceCopyNs = 0, surfaceCopies = 0, cpuSurfaceCopies = 0;
+        uint64_t clearNs = 0, clears = 0, surfaceCopyNs = 0, surfaceCopies = 0, cpuSurfaceCopies = 0, cpuSurfaceCopiesFast = 0;
         uint64_t invalidateNs = 0, invalidates = 0, scanNs = 0, scans = 0, scanBlits = 0, feedbackCopies = 0;
         uint64_t writebacks = 0;   // surfaces written back to guest memory for the CPU (guest_writeback)
         uint64_t rescales = 0, imageDescriptorWrites = 0, samplerDescriptorWrites = 0;

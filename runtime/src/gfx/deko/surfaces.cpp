@@ -2152,6 +2152,18 @@ void copy_surface(uint32_t srcAddr, uint32_t srcMip, uint32_t srcSlice, uint32_t
     if (Latte::TM_IsMacroTiled(dtm))
         LatteAddrLib::SetupCachedSurfaceAddrInfo(&dci, dstSlice, 0, bpp, di.pitch, di.height, di.depth, 1, dtm, ddepth,
                                                  (dswz >> 8) & 1, (dswz >> 9) & 3);
+    // (scbl-nx) the same layout on both sides and the whole level copied: the bytes as they are. Element by element,
+    // each one's tiled address computed twice, a copy took 20-90 ms on the render thread: ~0.3 a frame in a room full
+    // of lens flares took it under 10 fps (2026-12-01)
+    const uint32_t sw = std::max<uint32_t>(uint32_t(s->width) >> srcMip, 1u), sh = std::max<uint32_t>(uint32_t(s->height) >> srcMip, 1u);
+    const uint32_t lw = std::max<uint32_t>(uint32_t(d->width) >> dstMip, 1u), lh = std::max<uint32_t>(uint32_t(d->height) >> dstMip, 1u);
+    if (stm == dtm && si.pitch == di.pitch && si.height == di.height && si.depth == 1 && di.depth == 1 && srcSlice == 0 &&
+        dstSlice == 0 && si.surfSize == di.surfSize && sdepth == ddepth && (!Latte::TM_IsMacroTiled(stm) || sswz == dswz) &&
+        cw >= sw && ch >= sh && sw == lw && sh == lh && si.surfSize <= (64u << 20)) {
+        memmove(mem::ptr(dbase), mem::ptr(sbase), size_t(si.surfSize));
+        R.perf.cpuSurfaceCopiesFast++;
+    } else {
+    const auto slowStart = std::chrono::steady_clock::now();
     std::vector<uint8_t> rows(size_t(bw) * bh * sf.bytesPerBlock);
     for (uint32_t y = 0; y < bh; ++y)
         for (uint32_t x = 0; x < bw; ++x)
@@ -2161,6 +2173,13 @@ void copy_surface(uint32_t srcAddr, uint32_t srcMip, uint32_t srcSlice, uint32_t
         for (uint32_t x = 0; x < bw; ++x)
             memcpy(mem::ptr(dbase + element_offset(di, dtm, x, y, dstSlice, bpp, &dci, ddepth)),
                    rows.data() + (size_t(y) * bw + x) * sf.bytesPerBlock, sf.bytesPerBlock);
+    static int logged = 0;
+    if (logged++ < 24)
+        LOG("[dk] CPU copy %08X -> %08X: %ux%u of %ux%u -> %ux%u, format %X -> %X, tile %u -> %u, swizzle %X -> %X, "
+            "slice %u -> %u, pitch %u/%u: %.2f ms", sbase, dbase, cw, ch, sw, sh, lw, lh, uint32_t(s->format.value()),
+            uint32_t(d->format.value()), uint32_t(stm), uint32_t(dtm), sswz, dswz, srcSlice, dstSlice, si.pitch, di.pitch,
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - slowStart).count());
+    }
     for (Surface* image : S.list)
         if (image->addr == dbase) {
             if (image->gpuWritten) R.surfaceEpoch++;
