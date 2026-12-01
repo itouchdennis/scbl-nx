@@ -9,9 +9,10 @@ scbl-nx is a fork of [SwitchWakerHD](https://github.com/centollOS/SwitchWakerHD)
 [ZeldaWWHDRecomp](https://github.com/ZeldaWWHDRecomp/ZeldaWWHDRecomp)), whose recompiler, runtime and deko3d
 renderer it builds on. Licensed under the MPL-2.0 (see [LICENSE](LICENSE)).
 
-> **Settings:** the port is set up in a small text file on the SD card, **`sdmc:/switch/scbl/env.txt`**: language,
-> frame-rate target, FPS counter, shadow size and more. See [Options (env.txt)](#options-envtxt) for every option and
-> its default.
+> **Settings:** the most useful ones are in the game's own pause menu: **Settings > Graphics & UI**, at the end of the
+> list: FPS counter, frame rate (30 / 60), dynamic resolution and shadows. Every option is also a line in a small
+> text file on the SD card, **`sdmc:/switch/scbl/env.txt`** (the menu writes its choices there too); see
+> [Options (env.txt)](#options-envtxt) for every option and its default.
 >
 > **Frame rate:** by default the game is **locked to 30 fps**, as on the Wii U. `SCBL_FPS=60` in `env.txt` lets it run
 > up to 60 fps where the console keeps up; this is only recommended for **V2 consoles (Mariko: V2, Lite, OLED) with a

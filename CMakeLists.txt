@@ -5,7 +5,7 @@ if(NOT CMAKE_TOOLCHAIN_FILE)  # (the Switch build brings devkitA64's: -DCMAKE_TO
   set(CMAKE_C_COMPILER clang CACHE STRING "")
   set(CMAKE_CXX_COMPILER clang++ CACHE STRING "")
 endif()
-project(scbl VERSION 0.7.0 LANGUAGES C CXX)  # (scbl-nx) the release: shown in the Homebrew Menu (scbl.nacp)
+project(scbl VERSION 0.7.1 LANGUAGES C CXX)  # (scbl-nx) the release: shown in the Homebrew Menu (scbl.nacp)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
