@@ -72,7 +72,7 @@ std::vector<Setting>& settings() {
         v.push_back({"SCBL_FSR", "SKALIERUNG", "UPSCALING", {{"LINEAR", "LINEAR"}, {"FSR 1", "FSR 1"}}, {"0", "1"}, 0,
                      [](int i) { (void)i; SCBL_LIVE(gfxsw::set_fsr(i == 1)); }});
         v.push_back({"SCBL_SHADOW_SIZE", "SCHATTEN (NEUSTART)", "SHADOWS (RESTART)",
-                     {{"ORIGINAL", "ORIGINAL"}, {"MITTEL", "MEDIUM"}, {"NIEDRIG", "LOW"}}, {"880", "640", "512"}, 0,
+                     {{"ORIGINAL", "ORIGINAL"}, {"NIEDRIGER", "LOWER"}}, {"880", "640"}, 0,
                      nullptr});
         // the current values: from the environment (env.txt)
         for (Setting& st : v) {

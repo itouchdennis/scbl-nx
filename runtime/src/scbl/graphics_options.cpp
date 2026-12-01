@@ -18,7 +18,9 @@ uint32_t shadow_size() {
         if (!e || !*e) return 0u;
         long n = strtol(e, nullptr, 10);
         if (n <= 0) return 0u;
-        n = n < 256 ? 256 : n > 2048 ? 2048 : n;
+        // (at least 640: at 512 a mission's loading hung for good, the main thread waiting in UGameEngine::Tick's map
+        // load, 2026-12-01; 640 and 880 load fine)
+        n = n < 640 ? 640 : n > 2048 ? 2048 : n;
         n &= ~15L;  // (a multiple of 16, as the game's own size)
         LOG("[gfx] shadow map %ldx%ld (SCBL_SHADOW_SIZE; the game's own: 880x880)", n, n);
         return uint32_t(n);
