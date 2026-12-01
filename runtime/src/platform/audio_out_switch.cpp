@@ -15,13 +15,21 @@ namespace {
 void (*g_pull)(int16_t*, uint32_t) = nullptr;
 
 // audout plays 48 kHz stereo s16 natively: a thread keeps four page-aligned buffers queued
-constexpr uint32_t kBufferFrames = 1024;
+// (scbl-nx) SCBL_AUDOUT_FRAMES (64-1024, default 128): each buffer's size. Four queued buffers are this much latency
+// on top of the ring's (WWHD_AUDIO_LATENCY_MS): with 1024 that was 85 ms, and every sound came ~200 ms after
+// what it belongs to (Sam's landing, doors), 2026-12-01
+const uint32_t kBufferFrames = [] {
+    const char* e = getenv("SCBL_AUDOUT_FRAMES");
+    const int n = e && atoi(e) > 0 ? atoi(e) : 128;
+    return uint32_t(n < 64 ? 64 : n > 1024 ? 1024 : n) & ~15u;
+}();
 void audout_thread() {
     host::raise_thread_priority();
     AudioOutBuffer bufs[4]{};
     for (auto& b : bufs) {
-        b.buffer = aligned_alloc(0x1000, kBufferFrames * 4);
-        b.buffer_size = kBufferFrames * 4;
+        const size_t size = (kBufferFrames * 4 + 0xFFF) & ~size_t(0xFFF);  // (audout: address and size page-aligned)
+        b.buffer = aligned_alloc(0x1000, size);
+        b.buffer_size = size;
         b.data_size = kBufferFrames * 4;
         g_pull((int16_t*)b.buffer, kBufferFrames);
         armDCacheFlush(b.buffer, b.buffer_size);
@@ -45,7 +53,8 @@ bool start(void (*pull)(int16_t* out, uint32_t frames)) {
     }
     g_pull = pull;
     std::thread(audout_thread).detach();
-    LOG("[audio] audout started (%u Hz, %u channels)", audoutGetSampleRate(), audoutGetChannelCount());
+    LOG("[audio] audout started (%u Hz, %u channels; 4 buffers of %u frames: %.1f ms, SCBL_AUDOUT_FRAMES)",
+        audoutGetSampleRate(), audoutGetChannelCount(), kBufferFrames, 4 * kBufferFrames / 48.0);
     return true;
 }
 }  // namespace audio_switch

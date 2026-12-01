@@ -21,3 +21,10 @@
 027893C8
 # (scbl-nx) PostPass::Render: the game's FXAA on/off (SCBL_FXAA): runtime/src/scbl/graphics_options.cpp
 038CD034
+# (scbl-nx) sound latency trace (SCBL_SND_TRACE): runtime/src/scbl/sound_trace.cpp
+0216750C
+02160A2C
+0215E604
+0215FFB0
+02164F54
+02167444

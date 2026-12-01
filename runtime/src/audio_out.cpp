@@ -38,7 +38,9 @@ constexpr int kCapacity = 1 << 15;  // frames (~680 ms)
 // 80 ms on the Switch, where a frame now and then takes 60-100 ms, 40 ms elsewhere.
 const int kTarget = [] {
 #ifdef __SWITCH__
-    int ms = 80;
+    // (scbl-nx) 20 ms: at 80 (with audout's 85 ms) every sound came ~200 ms after what it belongs to (Sam's landing,
+    // doors); 20 tested on the console without gaps, 2026-12-01
+    int ms = 20;
 #else
     int ms = 40;
 #endif

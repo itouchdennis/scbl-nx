@@ -5,7 +5,7 @@ if(NOT CMAKE_TOOLCHAIN_FILE)  # (the Switch build brings devkitA64's: -DCMAKE_TO
   set(CMAKE_C_COMPILER clang CACHE STRING "")
   set(CMAKE_CXX_COMPILER clang++ CACHE STRING "")
 endif()
-project(scbl VERSION 0.7.2 LANGUAGES C CXX)  # (scbl-nx) the release: shown in the Homebrew Menu (scbl.nacp)
+project(scbl VERSION 0.7.3 LANGUAGES C CXX)  # (scbl-nx) the release: shown in the Homebrew Menu (scbl.nacp)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
@@ -53,7 +53,7 @@ set(RUNTIME_SOURCES
   ${R}/hle/fs.cpp ${R}/hle/fs_problems.cpp ${R}/hle/padscore.cpp ${R}/hle/swkbd.cpp ${R}/hle/system_stubs.cpp
   ${R}/hle/ax.cpp
   ${R}/game_clock.cpp ${R}/native_quiescence.cpp ${R}/crash_memory.cpp ${R}/fixed_seed.cpp ${R}/main_profile.cpp
-  ${R}/write_watch.cpp ${R}/scbl/stubs.cpp ${R}/scbl/stubs_vulkan.cpp ${R}/platform/wayland_startup.cpp ${R}/scbl/write_trace.cpp ${R}/scbl/heap_check.cpp ${R}/scbl/audio_native.cpp ${R}/scbl/graphics_options.cpp ${R}/scbl/havok_native.cpp ${R}/scbl/visibility_hooks.cpp ${R}/scbl/settings_menu.cpp ${R}/hle/scbl_coreinit.cpp ${R}/hle/scbl_offline.cpp
+  ${R}/write_watch.cpp ${R}/scbl/stubs.cpp ${R}/scbl/stubs_vulkan.cpp ${R}/platform/wayland_startup.cpp ${R}/scbl/write_trace.cpp ${R}/scbl/heap_check.cpp ${R}/scbl/audio_native.cpp ${R}/scbl/graphics_options.cpp ${R}/scbl/havok_native.cpp ${R}/scbl/visibility_hooks.cpp ${R}/scbl/settings_menu.cpp ${R}/scbl/sound_trace.cpp ${R}/hle/scbl_coreinit.cpp ${R}/hle/scbl_offline.cpp
   ${R}/render_prof.cpp ${R}/perf_metrics.cpp)
 # the renderer: vulkan (SDL3 window, Linux and Windows) or null (draws nothing: headless runs, CI)
 set(SCBL_RENDERER vulkan CACHE STRING "vulkan or null (the Switch: deko3d)")
