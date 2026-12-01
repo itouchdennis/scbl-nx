@@ -155,7 +155,7 @@ rows, are the port's:
 | FPS counter | off / on / details | |
 | Frame rate | 30 fps / 60 fps | 60: overclocked V2 consoles only |
 | Resolution | native / dynamic / dynamic + FSR 1 | default: dynamic + FSR 1 |
-| Anti-aliasing | off / on | the game's own FXAA; default: on |
+| Anti-aliasing | off / on | the game's own FXAA; default: off |
 
 Change a value with left / right, as any row of the game's; it applies at once and is saved to `env.txt` (below).
 The shadow size is an `env.txt` option only (it applies at the next start).
@@ -177,8 +177,8 @@ SCBL_SHOW_FPS=1
 | `SCBL_SHOW_FPS` | `0`, `1`, `2` | `0` (off) | Frame rate in the top-left corner; `2` also shows the render thread's and the GPU's load. |
 | `WWHD_DYNAMIC_RES` | `0`, `1`, or `0.5`-`0.95` | `1` (on, down to 0.75) | Dynamic resolution: lowers the rendering resolution when the GPU falls behind, upscaled with FSR 1 (`SCBL_FSR`). `0` keeps 1280x720 always; a number below 1 is the lowest scale. Also in the pause menu. |
 | `SCBL_FSR` | `0`, `1` | `1` (on) | AMD FSR 1 for the picture: its edge-adaptive upscale (EASU) when dynamic resolution renders below 1280x720, otherwise a light sharpening (RCAS). `0`: a plain linear upscale. Also in the pause menu (Resolution). |
-| `SCBL_FXAA` | `0`, `1` | `1` (the game's own) | The game's own anti-aliasing (FXAA). `0` turns it off: a little less GPU time (helps GPU-heavy rooms, not CPU-bound fights), harder edges. Also in the pause menu. |
-| `SCBL_SHADOW_SIZE` | `640` to `2048` (pixels) | `880` (the game's own) | Size of the shadow map. `640` is faster in shadowed and lamp-lit scenes, with blockier shadow edges. Smaller values are raised to 640 (at 512 a mission's loading hung). |
+| `SCBL_FXAA` | `0`, `1` | `0` (off) | The game's own anti-aliasing (FXAA). Off by default: a little less GPU time (helps GPU-heavy rooms, not CPU-bound fights), harder edges. `1` turns it on. Also in the pause menu. |
+| `SCBL_SHADOW_SIZE` | `0`, `640` to `2048` (pixels) | `640` | Size of the shadow map. `640` (the default) is faster in shadowed and lamp-lit scenes than the game's own `880`, with blockier shadow edges; `0` or `880` gives the game's own. Smaller values are raised to 640 (at 512 a mission's loading hung). |
 | `SCBL_THREAD_CORES` | `0`, or `name=core,...` | AnimThread1 to core 1; with the fourth core also AnimThread2 to core 0 | Which of the game's threads run on which emulated core; `0` turns the move off. |
 | `SCBL_THREAD_PRIO` | `0`, or `name=priority,...` (lower runs first) | AnimThread2 at 11, Particles at 17 | Priorities of the game's threads; the default lets the animation jobs the main thread waits for run before the particles. `0` keeps the game's own. |
 | `SCBL_NATIVE_AUDIO` | `1`, `0`, `check` | `1` | The game's ADPCM audio decoder as native code (less CPU load in dialogue-heavy scenes). `0`: the game's own code; `check`: runs both and logs any difference. |

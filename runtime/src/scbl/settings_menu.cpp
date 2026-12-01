@@ -82,7 +82,7 @@ std::vector<Setting>& settings() {
         res.key2 = "SCBL_FSR";
         res.env2Values = {"0", "0", "1"};
         v.push_back(res);
-        v.push_back({"SCBL_FXAA", "KANTENGLÄTTUNG", "ANTI-ALIASING", {{"AUS", "OFF"}, {"AN", "ON"}}, {"0", "1"}, 1,
+        v.push_back({"SCBL_FXAA", "KANTENGLÄTTUNG", "ANTI-ALIASING", {{"AUS", "OFF"}, {"AN", "ON"}}, {"0", "1"}, 0,
                      [](int i) { set_game_fxaa(i == 1); }});
         // the current values: from the environment (env.txt)
         for (Setting& st : v) {
