@@ -37,7 +37,7 @@ namespace {
 
 constexpr uint32_t kGetListBox = 0x0278A6FC;   // UI::TieredListBox::GetListBox(int)
 constexpr uint32_t kAddItem = 0x02760C6C;      // UI::ListBox::AddItem(const wchar*, void*, eListItemStyles)
-constexpr uint32_t kGetListItem = 0x027610B8;  // UI::ListBox::GetListItem(int) const
+constexpr uint32_t kGetListItemWithData = 0x027616E8;  // UI::ListBox::GetListItemWithData(void*)
 constexpr uint32_t kCyclerEmpty = 0x028C5074;  // TArray<UI::MenuCyclerData>::Empty(int)
 constexpr uint32_t kCyclerAdd = 0x028C5180;    // TArray<UI::MenuCyclerData>::AddZeroedItem(const MenuCyclerData&)
 constexpr uint32_t kTStringCtor = 0x02847794;  // TString<wchar>::TString(const wchar*)
@@ -136,7 +136,11 @@ void save_env() {
 
 thread_local int t_building = 0;      // SetupScreenVideoAndUI runs
 thread_local uint32_t t_listBox = 0;  // its list box
-std::vector<int> g_rowIndex;          // the port's rows in it
+// each port row's user data: a small guest block of its own (AddItem's void*), by which GetListItemWithData finds the
+// row again. (AddItem returns a counter of the list, not the row's index: after other screens had been opened the
+// rows' values went to the rows two further down, 2026-12-01)
+uint32_t g_rowTags[8] = {};
+int g_rowsAdded = 0;
 std::atomic<uint32_t> g_cyclers[8];   // their cyclers (0: none), for the selection hooks
 
 uint32_t vcall(Cpu* c, uint32_t obj, uint32_t slot, std::initializer_list<uint32_t> args) {
@@ -171,20 +175,20 @@ void after_change(uint32_t cycler) {
 extern "C" void hook_028C8A9C(Cpu* c) {
     const uint32_t self = c->r[3], param = c->r[4];
     for (auto& g : g_cyclers) g.store(0);
-    g_rowIndex.clear();
+    g_rowsAdded = 0;
     t_listBox = 0;
     t_building++;
     f_028C8A9C_orig(c);
     t_building--;
     const uint32_t box = t_listBox;
     t_listBox = 0;
-    if (!box || g_rowIndex.size() != settings().size()) return;
+    if (!box || g_rowsAdded != int(settings().size())) return;
     const bool de = german();
     const uint32_t tmp = mem_default_alloc(32, 8);  // one MenuCyclerData at a time (TString + value), 16 bytes
     if (!tmp) return;
     for (size_t i = 0; i < settings().size() && i < 8; i++) {
         Setting& st = settings()[i];
-        const uint32_t item = guest_call(c, kGetListItem, {box, uint32_t(g_rowIndex[i])});
+        const uint32_t item = guest_call(c, kGetListItemWithData, {box, g_rowTags[i]});
         if (!item) continue;
         const uint32_t cycler = vcall(c, item, 0x28C, {});  // (as the game: the row's cycler)
         if (!cycler) continue;
@@ -210,9 +214,12 @@ extern "C" void hook_02761FB4(Cpu* c) {
         const uint32_t box = c->r[3];
         t_listBox = box;
         const bool de = german();
-        for (Setting& st : settings()) {
-            const uint32_t n = guest_call(c, kAddItem, {box, wide(de ? st.de : st.en), 0, kCyclerStyle});
-            g_rowIndex.push_back(int(n) - 1);
+        for (size_t i = 0; i < settings().size() && i < 8; i++) {
+            if (!g_rowTags[i]) g_rowTags[i] = mem_default_alloc(16, 16);
+            if (!g_rowTags[i]) return f_02761FB4_orig(c);
+            const Setting& st = settings()[i];
+            guest_call(c, kAddItem, {box, wide(de ? st.de : st.en), g_rowTags[i], kCyclerStyle});
+            g_rowsAdded++;
         }
         c->r[3] = box;
     }
