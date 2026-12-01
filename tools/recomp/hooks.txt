@@ -19,3 +19,5 @@
 02761FB4
 02789464
 027893C8
+# (scbl-nx) PostPass::Render: the game's FXAA on/off (SCBL_FXAA): runtime/src/scbl/graphics_options.cpp
+038CD034

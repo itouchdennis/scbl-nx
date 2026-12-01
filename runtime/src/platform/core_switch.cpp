@@ -158,7 +158,15 @@ void core_switch::init_memory() {
               "not the album applet)");
     Handle self = envGetOwnProcessHandle();
     virtmemLock();
-    void* window = virtmemFindCodeMemory(0x100000000ull, 0x10000);
+    // (scbl-nx) SCBL_GUEST_2M (default 1): the window and each range's backing aligned to 2 MiB alike, so the
+    // kernel can map the alias with 2 MiB blocks where the heap's pages are contiguous (fewer TLB misses: the game's
+    // code reads all over its ~1 GiB); 0: 4 KiB alignment as before
+    static const bool big = [] {
+        const char* e = getenv("SCBL_GUEST_2M");
+        return !(e && *e == '0');
+    }();
+    const uint64_t kBlock = big ? 0x200000ull : 0x10000ull;
+    void* window = virtmemFindCodeMemory(0x100000000ull, kBlock);
     if (!window || !virtmemAddReservation(window, 0x100000000ull)) {
         virtmemUnlock();
         fatal("cannot reserve a 4 GiB guest address window");
@@ -172,7 +180,10 @@ void core_switch::init_memory() {
     if (const guestbuiltin::Region mods = guestbuiltin::memory(); mods.size) ranges[n++] = {mods.start, mods.size};
     for (size_t i = 0; i < n; i++) {
         const GuestRange& r = ranges[i];
-        void* backing = aligned_alloc(0x1000, r.size);
+        // (2 MiB: the backing starts at the same offset in a 2 MiB block as the range in the window; never freed)
+        const uint32_t lead = big ? (r.start & 0x1FFFFFu) : 0u;
+        uint8_t* block = (uint8_t*)aligned_alloc(big ? 0x200000 : 0x1000, big ? ((size_t(r.size) + lead + 0x1FFFFF) & ~size_t(0x1FFFFF)) : r.size);
+        void* backing = block ? block + lead : nullptr;
         if (!backing)
             fatal("out of memory backing guest range %08X (+%X); start the game with full RAM (hold R on a title)",
                   r.start, r.size);
@@ -185,6 +196,19 @@ void core_switch::init_memory() {
         total += r.size;
     }
     ppc_mem_base_var = (uint8_t*)window;
-    LOG("[mem] guest window at %p, %llu MiB backed", window, (unsigned long long)(total >> 20));
+    LOG("[mem] guest window at %p, %llu MiB backed (%s alignment)", window, (unsigned long long)(total >> 20),
+        big ? "2 MiB" : "4 KiB");
+    {  // (scbl-nx) how fast random reads across MEM2 are (TLB): ns per read, for comparing SCBL_GUEST_2M
+        const uint8_t* base = (const uint8_t*)window + mem::kMem2Start;
+        const uint32_t span = (mem::kMem2End - mem::kMem2Start) & ~0xFFFu;
+        uint32_t x = 12345, sum = 0;
+        const auto t0 = armGetSystemTick();
+        for (int i = 0; i < (1 << 21); i++) {
+            x = x * 1664525u + 1013904223u;
+            sum += *(const volatile uint32_t*)(base + ((x % span) & ~3u));
+        }
+        const double ns = armTicksToNs(armGetSystemTick() - t0) / double(1 << 21);
+        LOG("[mem] random reads across MEM2: %.1f ns each (%u)", ns, sum & 1);
+    }
     log_heap("after the guest memory");
 }

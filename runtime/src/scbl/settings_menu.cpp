@@ -20,6 +20,7 @@ extern "C" void f_02789464_orig(Cpu* c);  // UI::ListItemMenuCycler::IncrementSe
 extern "C" void f_027893C8_orig(Cpu* c);  // UI::ListItemMenuCycler::DecrementSelection()
 
 uint32_t mem_default_alloc(uint32_t size, int32_t align);  // hle/coreinit_mem.cpp
+void set_game_fxaa(bool on);                               // scbl/graphics_options.cpp
 #ifdef __SWITCH__
 namespace gfxdk {  // gfx/deko/backend.cpp
 void set_fps_counter(int mode);
@@ -71,6 +72,8 @@ std::vector<Setting>& settings() {
                      {"0", "1"}, 0, [](int i) { (void)i; SCBL_LIVE(gfxdk::set_dynamic_res(i == 1)); }});
         v.push_back({"SCBL_FSR", "SKALIERUNG", "UPSCALING", {{"LINEAR", "LINEAR"}, {"FSR 1", "FSR 1"}}, {"0", "1"}, 0,
                      [](int i) { (void)i; SCBL_LIVE(gfxsw::set_fsr(i == 1)); }});
+        v.push_back({"SCBL_FXAA", "KANTENGLÄTTUNG", "ANTI-ALIASING", {{"AUS", "OFF"}, {"AN", "ON"}}, {"0", "1"}, 0,
+                     [](int i) { set_game_fxaa(i == 1); }});
         v.push_back({"SCBL_SHADOW_SIZE", "SCHATTEN (NEUSTART)", "SHADOWS (RESTART)",
                      {{"ORIGINAL", "ORIGINAL"}, {"NIEDRIGER", "LOWER"}}, {"880", "640"}, 0,
                      nullptr});
@@ -78,7 +81,7 @@ std::vector<Setting>& settings() {
         for (Setting& st : v) {
             const char* e = getenv(st.key);
             // (unset: the runtime's default, on for dynamic resolution and FSR 1)
-            st.current = (!strcmp(st.key, "WWHD_DYNAMIC_RES") || !strcmp(st.key, "SCBL_FSR")) ? 1 : 0;
+            st.current = (!strcmp(st.key, "WWHD_DYNAMIC_RES") || !strcmp(st.key, "SCBL_FSR") || !strcmp(st.key, "SCBL_FXAA")) ? 1 : 0;
             for (size_t i = 0; e && i < st.envValues.size(); i++)
                 if (atoi(e) == atoi(st.envValues[i])) st.current = int(i);
             if (e && *e && !strcmp(st.key, "WWHD_DYNAMIC_RES")) st.current = atof(e) > 0 ? 1 : 0;
