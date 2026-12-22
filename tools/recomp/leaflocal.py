@@ -181,7 +181,10 @@ ELIDE_SAVED_REGS = frozenset(set(range(14, 32)) | {32 + n for n in range(14, 32)
 # tools/recomp/calleeregs.py says what each callee reads and writes.
 VOLATILE_IDS = frozenset(VOLATILE_GPR | {32 + n for n in VOLATILE_FPR})
 _VOL_CALL = re.compile(r"(?:PPC_SET_LR\(c, 0x[0-9A-F]{8}u\); )?(f_[0-9A-F]{8}(?:_orig)?)\(c\);")
-STATS = {"calls": 0, "dirty": 0, "stored": 0, "skipped": 0, "reloads": 0, "reloads_skipped": 0}
+# (scbl-nx) WWHD_RECOMP_LOOP_SYNC=all: every loop is entered with nothing dirty, as before; the default writes back only
+# the registers a call inside the loop would store
+LOOP_SYNC_ALL = os.environ.get("WWHD_RECOMP_LOOP_SYNC", "need") == "all"
+STATS = {"loop_sync": 0, "loop_sync_skipped": 0, "calls": 0, "dirty": 0, "stored": 0, "skipped": 0, "reloads": 0, "reloads_skipped": 0}
 
 
 def _ids(mask):
@@ -267,6 +270,43 @@ def transform_nonleaf(stmts, start, addrs, clobbers=frozenset(), plain=None, sum
     # loop heads (targets of backward jumps): the edges entering them from before write back what is
     # dirty, so registers set up before a loop are not written back again at each call inside it
     heads = {j for i in range(n) for j in succ[i] if j <= i}
+
+    # (scbl-nx) only what a call inside the loop would write back: a loop without calls enters with everything still in
+    # locals. Blacklist's Havok tree walks have small loops inside a big one, and each entry stored every register the
+    # function uses, the floating point ones twice (ps0, ps1). The rest stays dirty, which is always safe: the local is
+    # the register's value and the next call or exit writes it back.
+    def call_stores(i, m):  # the registers the call m of statement i writes back if they are dirty (see below)
+        if i in vol:
+            li, md, lout = vol[i]
+            v = {r for r in used if r in VOLATILE_IDS}
+            return {r for r in v if li >> r & 1 or (md >> r & 1 and lout >> r & 1)} | (used - v - elide)
+        return used - elide if is_plain(m) else used
+
+    # And only where the outermost loop is entered: inside it an edge into another loop head is taken on every round (the
+    # tree walks jump back to one of several heads that follow each other, and fell through the rest). nest: the
+    # statements of overlapping loops share a number, 0 outside of any
+    nest = [0] * n
+    reach, number = -1, 0
+    ends = {h: max(i for i in range(h, n) if h in succ[i]) for h in heads}
+    for i in range(n):
+        if i in ends:
+            if i > reach:
+                number += 1
+            reach = max(reach, ends[i])
+        nest[i] = number if i <= reach else 0
+
+    def syncs(i, j):  # the edge from statement i to j writes back
+        return j in heads and j > i and (LOOP_SYNC_ALL or nest[i] != nest[j])
+
+    need = {}  # loop head -> the registers its entering edges write back
+    for h in heads:
+        if LOOP_SYNC_ALL:
+            need[h] = used
+            continue
+        need[h] = set()
+        for i in range(h, ends[h] + 1):
+            for m in calls[i]:
+                need[h] |= call_stores(i, m)
     d_in = [None] * n
     d_in[0] = set()
     work = [0]
@@ -278,7 +318,7 @@ def transform_nonleaf(stmts, start, addrs, clobbers=frozenset(), plain=None, sum
             if k < len(calls[i]):
                 d = after_call(d, calls[i][k], i)  # written back (but PPC_WB_SAVED ones), the volatile ones read again
         for j in succ[i]:
-            arrive = set() if (j in heads and j > i) else d  # a forward edge into a loop head syncs
+            arrive = d - need[j] if syncs(i, j) else d  # a forward edge into a loop head syncs
             if d_in[j] is None or not arrive <= d_in[j]:
                 d_in[j] = set(arrive) if d_in[j] is None else d_in[j] | arrive
                 work.append(j)
@@ -354,11 +394,15 @@ def transform_nonleaf(stmts, start, addrs, clobbers=frozenset(), plain=None, sum
         # forward jumps into a loop head write back first (see heads above)
         # the write-backs are built only for statements that jump or exit (most do neither)
         if "goto L_" in s:
-            sync = wb(exit_dirty)
-            if sync:
-                s = _GOTO.sub(lambda m: "{ %s %s }" % (sync, m.group(0))
-                              if int(m.group(1), 16) in index and index[int(m.group(1), 16)] in heads and index[int(m.group(1), 16)] > i
-                              else m.group(0), s)
+            def synced(m):
+                j = index.get(int(m.group(1), 16))
+                if j is None or not syncs(i, j):
+                    return m.group(0)
+                STATS["loop_sync"] += len(exit_dirty & need[j])
+                STATS["loop_sync_skipped"] += len(exit_dirty - need[j])
+                sync = wb(exit_dirty & need[j])
+                return "{ %s %s }" % (sync, m.group(0)) if sync else m.group(0)
+            s = _GOTO.sub(synced, s)
         if "return" in s:
             ret_wb, all_wb = wb(exit_dirty & ret_regs), wb(exit_dirty)
             if POISON:
@@ -370,14 +414,16 @@ def transform_nonleaf(stmts, start, addrs, clobbers=frozenset(), plain=None, sum
             s = _TAIL.sub(lambda m: "{ %s %s }" % (all_wb, m.group(0)) if all_wb else m.group(0),
                           _RET.sub(lambda m: "{ %s return; }" % ret_wb if ret_wb else "return;", s))
         # falling through into a loop head: write back at the end of this statement
-        if i + 1 < n and i + 1 in heads:
+        if i + 1 < n and syncs(i, i + 1):
             d_end = set(d_in[i])
             for k, part in enumerate(segs[i]):
                 d_end |= part
                 if k < len(calls[i]):
                     d_end = after_call(d_end, calls[i][k], i)
-            if d_end:
-                s += " " + wb(d_end)
+            STATS["loop_sync"] += len(d_end & need[i + 1])
+            STATS["loop_sync_skipped"] += len(d_end - need[i + 1])
+            if d_end & need[i + 1]:
+                s += " " + wb(d_end & need[i + 1])
         final.append(s)
     # falling off the end continues in the next function: what is dirty after the last statement
     last = set(d_in[-1])

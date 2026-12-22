@@ -516,6 +516,10 @@ class ForkPasses:
                              "%d of %d read-backs left out\n" % (st["calls"], st["dirty"], st["stored"], st["skipped"],
                                                                   100.0 * st["skipped"] / max(1, st["dirty"]),
                                                                   st["reloads_skipped"], st["reloads"]))
+        if st.get("loop_sync") or st.get("loop_sync_skipped"):
+            total = st["loop_sync"] + st["loop_sync_skipped"]
+            sys.stderr.write("loops: of %d dirty registers at the edges into a loop %d stored, %d left out (%.0f%%)\n"
+                             % (total, st["loop_sync"], st["loop_sync_skipped"], 100.0 * st["loop_sync_skipped"] / max(1, total)))
 
     def runtime_abi_hooks(self):
         """The hooked functions ("f_XXXXXXXX") whose runtime hook reads only the calling convention's argument
