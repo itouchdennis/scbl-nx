@@ -4715,10 +4715,12 @@ static void init_device(std::vector<const char *> extensions,
   const bool hdrMetadata = has_extension(des, VK_EXT_HDR_METADATA_EXTENSION_NAME);
   if (hdrMetadata) de.push_back(VK_EXT_HDR_METADATA_EXTENSION_NAME);
 #endif
+#ifdef VK_KHR_portability_subset  // not in every version of the headers; only layered drivers have it (MoltenVK)
   R.portabilitySubset =
       has_extension(des, VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME);
   VkPhysicalDevicePortabilitySubsetFeaturesKHR portability{
       VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PORTABILITY_SUBSET_FEATURES_KHR};
+#endif
   VkPhysicalDeviceVulkan12Features available12{
       VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
   VkPhysicalDeviceFeatures2 features{
@@ -4730,9 +4732,11 @@ static void init_device(std::vector<const char *> extensions,
     *tail = &available12;
     tail = &available12.pNext;
   }
+#ifdef VK_KHR_portability_subset
   if (R.portabilitySubset) {
     *tail = &portability;tail=&portability.pNext;
   }
+#endif
 #ifdef __ANDROID__
   VkPhysicalDeviceSwapchainMaintenance1FeaturesEXT maintenance{
       VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SWAPCHAIN_MAINTENANCE_1_FEATURES_EXT};
@@ -4740,6 +4744,7 @@ static void init_device(std::vector<const char *> extensions,
   if(hasMaintenance)*tail=&maintenance;
 #endif
   vkGetPhysicalDeviceFeatures2(R.physicalDevice, &features);
+#ifdef VK_KHR_portability_subset
   if (R.portabilitySubset) {
     R.imageViewSwizzle = portability.imageViewFormatSwizzle;
     R.imageViewReinterpretation = portability.imageViewFormatReinterpretation;
@@ -4751,14 +4756,18 @@ static void init_device(std::vector<const char *> extensions,
     R.vertexAttributeAccessBeyondStride =
         portability.vertexAttributeAccessBeyondStride;
   }
+#endif
   LOG("[vulkan diagnostics] vertexAttributeAccessBeyondStride=%u portabilitySubset=%u", R.vertexAttributeAccessBeyondStride, R.portabilitySubset);
+#ifdef VK_KHR_portability_subset
   if (R.portabilitySubset) {
     VkPhysicalDevicePortabilitySubsetPropertiesKHR subset{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PORTABILITY_SUBSET_PROPERTIES_KHR};
     VkPhysicalDeviceProperties2 props{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
     props.pNext = &subset;
     vkGetPhysicalDeviceProperties2(R.physicalDevice, &props);
     LOG("[vulkan diagnostics] minVertexInputBindingStrideAlignment=%u", subset.minVertexInputBindingStrideAlignment);
-  } else LOG("[vulkan diagnostics] minVertexInputBindingStrideAlignment=1 (core Vulkan; attribute alignment follows component width)");
+  } else
+#endif
+  LOG("[vulkan diagnostics] minVertexInputBindingStrideAlignment=1 (core Vulkan; attribute alignment follows component width)");
   VkPhysicalDeviceVulkan12Features enabled12{
       VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
   enabled12.samplerMirrorClampToEdge = available12.samplerMirrorClampToEdge;
@@ -4811,7 +4820,9 @@ static void init_device(std::vector<const char *> extensions,
   LOG("[vulkan diagnostics] vertex metadata legend: endian 0=none 1=swap16 2=swap32; numeric 0=normalized 1=integer 2=scaled; observations capped at 64 inputs/32 strides/32 index paths");
   LOG("[vulkan diagnostics] vertex fetch=raw UINT (8/16/32 bit); SNORM/SSCALED/half/endian conversion=32-bit shader arithmetic; shaderInt16 unused");
   LOG("[vulkan diagnostics] fans/quads/loops=CPU index conversion; line/triangle strips=native; gl_VertexIndex=32-bit signed builtin including baseVertex, translated to guest vertex ID");
+#ifdef VK_KHR_portability_subset
   portability.pNext=nullptr;
+#endif
   VkPhysicalDeviceVulkan13Features f13{
       VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
   VkPhysicalDeviceDynamicRenderingFeaturesKHR fdr{
@@ -4827,8 +4838,10 @@ static void init_device(std::vector<const char *> extensions,
     *tail = &enabled12;
     tail = &enabled12.pNext;
   }
+#ifdef VK_KHR_portability_subset
   if (R.portabilitySubset)
     *tail = &portability;
+#endif
 #ifdef __ANDROID__
   R.secondaryPresentFences=hasMaintenance && maintenance.swapchainMaintenance1;
   if(R.secondaryPresentFences) {
