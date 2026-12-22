@@ -82,6 +82,17 @@ target_compile_options(scbl PRIVATE -fno-strict-aliasing -w)
 target_link_libraries(scbl PRIVATE gamecode cemu_latte ZLIB::ZLIB Threads::Threads)
 if(NOT SCBL_SWITCH)
   target_link_libraries(scbl PRIVATE ${CMAKE_DL_LIBS})
+  # a profile for the Switch build trained on Linux, of the game code in the Switch's form: play, then
+  # kill -USR1 <pid> writes it to <build>/pgo; tools/scbl/pgo_collect.py readies it for -DSCBL_PGO=USE.
+  # GCC only (-DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++), the same major version as devkitA64's.
+  if("${SCBL_PGO}" STREQUAL "GEN")
+    target_compile_definitions(gamecode PRIVATE PPC_SWITCH_FORM=1)
+    target_compile_definitions(scbl PRIVATE PPC_SWITCH_FORM=1)
+    target_compile_options(gamecode PRIVATE -fprofile-prefix-path=${CMAKE_BINARY_DIR}
+      -fprofile-generate=${CMAKE_BINARY_DIR}/pgo -fprofile-update=single -fno-profile-values)
+    target_sources(scbl PRIVATE ${R}/scbl/pgo_linux.cpp)
+    target_link_options(scbl PRIVATE -fprofile-generate)
+  endif()
 endif()
 if(SCBL_SWITCH)
   scbl_switch_executable()

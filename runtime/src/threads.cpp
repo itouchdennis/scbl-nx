@@ -348,7 +348,7 @@ extern "C" void ppc_preempt(Cpu* c) {
     core_acquire(t);
 }
 
-#ifdef __SWITCH__
+#if defined(__SWITCH__) || defined(PPC_SWITCH_FORM)
 // (this fork) The slow path of PPC_ENTER_FN (ppc.h): yield as ppc_preempt does, then run the function from the top
 // (the function entered here has done nothing yet: the check is its first statement). Called as a tail call, so
 // the function itself needs no stack frame for this.

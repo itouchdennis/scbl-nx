@@ -12,6 +12,13 @@
 extern "C" {
 #endif
 
+/* (scbl-nx) PPC_SWITCH_FORM: a desktop build of the code as the Switch compiles it, for training a profile there
+ * (cmake -DSCBL_PGO=GEN): a function's profile is only taken when its control flow is the same. */
+#ifdef PPC_SWITCH_FORM
+#define PPC_ELIDE_SAVED_WB 1
+#define PPC_ELIDE_LR 1
+#endif
+
 #ifdef __SWITCH__
 /* Horizon has no fixed-address mappings and a 39-bit address space: the window is placed at
  * start-up (core.cpp). The asm read has no memory dependencies, so the compiler keeps the base in
@@ -127,7 +134,7 @@ void ppc_trace_enter(uint32_t addr);
 /* per-core scheduling: a higher-priority thread on this core is ready, yield at the next function entry */
 
 void ppc_preempt(Cpu* c);
-#ifdef __SWITCH__
+#if defined(__SWITCH__) || defined(PPC_SWITCH_FORM)
 /* no guest trace on the console: saves a load and a branch on every guest function call */
 #define PPC_ENTER(a) do {                                                     \
         if (__builtin_expect(c->preempt, 0)) ppc_preempt(c);                  \
@@ -344,7 +351,7 @@ static inline __attribute__((always_inline)) double snan_chk64(double d, uint32_
  *     normalized double and "store zero" for a denormalized double, which both give a signed zero.
  * For every double that is exactly a single the host conversion gives the same bits, so the fast
  * path is one conversion plus a well-predicted "round trip equal" check (false for NaNs). */
-#if defined(__SWITCH__) && !defined(PPC_EXACT_F32)
+#if (defined(__SWITCH__) || defined(PPC_SWITCH_FORM)) && !defined(PPC_EXACT_F32)
 /* (this fork, upstream sync bfd7dd6) The Switch keeps the host conversions (main's, before upstream's bit-exact ones
  * below): those cost every lfs a NaN check and every stfs a round trip and a compare, in all of the game's code, and
  * the hot code grew from 4.4 to 6.1 MB; the main thread lost 3-5 ms a frame (docs/upstream-sync-plan.md). They
