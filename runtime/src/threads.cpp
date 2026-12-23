@@ -114,7 +114,8 @@ struct HostThread {
     uint32_t exit_value = 0;
     uint32_t entry = 0, argc = 0, argv = 0;
     uint32_t core = 1;  // emulated core this thread is bound to (for OSGetCoreId)
-    int lane = -1;  // (scbl-nx) SCBL_LANE_THREADS: scheduled on the extra lane (kLane) instead of `core`
+    int lane = -1;  // (scbl-nx) SCBL_LANE_THREADS: scheduled on this extra lane (kLane + n) instead of `core`
+    uint32_t lane_mask = 0;  // (scbl-nx) the host cores it may use there (Switch; bits, 0: cores_switch.h chooses)
     int moved_core = -1;  // (scbl-nx) SCBL_THREAD_CORES: the core this thread keeps whatever affinity the game sets
     int forced_prio = -1000;  // (scbl-nx) SCBL_THREAD_PRIO: the priority this thread keeps whatever the game sets
 #ifdef _WIN32
@@ -175,7 +176,7 @@ static std::vector<pthread_t> g_reap;
 #endif
 static std::unordered_map<uint32_t, HostThread*> g_threads;  // by guest OSThread*
 static thread_local HostThread* t_self = nullptr;
-static std::atomic<bool> g_lane_on{true};  // (scbl-nx) scbl/ab_test.cpp switches it while the game runs
+static std::atomic<uint32_t> g_lanes_on{~0u};  // (scbl-nx) bit n: lane n; scbl/ab_test.cpp switches them while the game runs
 static thread_local Cpu* t_cpu = nullptr;
 static uint32_t g_sda_base, g_sda2_base;
 static uint16_t g_next_id = 1;
@@ -185,8 +186,8 @@ Cpu* current() { return t_cpu; }
 uint32_t current_thread() { return t_self ? t_self->guest : 0; }
 int current_core() { return t_self ? int(t_self->core) : -1; }
 bool on_lane() { return t_self && t_self->lane >= 0; }
-void set_lane(bool on, bool wide) {
-    g_lane_on.store(on, std::memory_order_relaxed);
+void set_lanes(uint32_t on, bool wide) {
+    g_lanes_on.store(on, std::memory_order_relaxed);
 #ifdef __SWITCH__
     cores::lane_wide().store(wide, std::memory_order_relaxed);
 #else
@@ -221,12 +222,13 @@ struct CoreSched {
     HostThread* owner = nullptr;
     std::deque<HostThread*> ready;  // FIFO among equal priorities
 };
-// (scbl-nx) a fourth lane beside the three emulated cores: a thread on it runs at the same time as its core's other
-// threads, while the game still sees its own core number (OSGetCoreId, rendezvous). See lane_thread().
-static constexpr uint32_t kLane = 3, kScheds = 4;
+// (scbl-nx) extra lanes beside the three emulated cores, one per thread named in SCBL_LANE_THREADS: such a thread runs at
+// the same time as its core's other threads, while the game still sees its own core number (OSGetCoreId, rendezvous).
+// See lane_of().
+static constexpr uint32_t kLane = 3, kLanes = 3, kScheds = kLane + kLanes;
 static CoreSched g_sched[kScheds];
 static inline uint32_t sched_index(const HostThread* t) {
-    return t->lane >= 0 && g_lane_on.load(std::memory_order_relaxed) ? kLane : t->core;
+    return t->lane >= 0 && (g_lanes_on.load(std::memory_order_relaxed) >> (uint32_t(t->lane) - kLane) & 1) ? uint32_t(t->lane) : t->core;
 }
 // (scbl-nx) a core's mutex is held only for a few lines; when another thread holds it, the Switch's mutex goes to the
 // kernel at once (svcArbitrateLock) and the caller sleeps until it is woken: ~4% of the main thread's time in a fight
@@ -285,6 +287,7 @@ static void core_acquire(HostThread* t) {
     t->acquired = start;
     t->ready_since = start;
     bool warned = false;
+    if (queued) threads::evtrace_note('Q', k.owner ? k.owner->guest : 0, core);  // (scbl-nx) waits for the core; who holds it
     while (k.owner || best_ready(k) != t) {
         t->sched_cv.wait_for(lk, std::chrono::seconds(2));
         if (!warned && std::chrono::steady_clock::now() - start > std::chrono::seconds(10)) {
@@ -300,6 +303,7 @@ static void core_acquire(HostThread* t) {
     k.owner = t;
     t->holds_core = true;
     t->held_core = core;
+    if (queued) threads::evtrace_note('q', 0, core);
     auto now = std::chrono::steady_clock::now();
     t->wait_ns += (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(now - start).count();
     t->acquired = now;
@@ -307,7 +311,7 @@ static void core_acquire(HostThread* t) {
     HostThread* next = best_ready(k);
     t->cpu.preempt = next && next->prio < t->prio;
 #ifdef __SWITCH__
-    if (host::core_layout_on()) cores::place_guest_thread(core);  // (this fork) docs/guest-core3-plan.md
+    if (host::core_layout_on()) cores::place_guest_thread(core, t->lane_mask, t->prio < 15);  // (this fork) docs/guest-core3-plan.md
 #endif
 }
 
@@ -1132,6 +1136,7 @@ static HostThread* create_thread(uint32_t t, uint32_t entry, uint32_t argc, uint
     ht->cpu.thread = ht;
     ht->core = core_from_affinity(attr, t_self ? t_self->core : 1);
     ht->lane = -1;
+    ht->lane_mask = 0;
     ht->moved_core = -1;
     ht->forced_prio = -1000;
     ht->cpu.core = ht->core;
@@ -1362,23 +1367,38 @@ static int forced_prio(const std::string& name) {
         if (n == name) return prio;
     return -1000;
 }
-// (scbl-nx) threads on the extra lane (kLane) by name: Particles shares core 1 with the main thread, so one of them
-// always waits for the other, and core 1 is ~95% busy in heavy scenes (console, 2026-12-23). On a lane of its own it
-// runs beside the main thread; moved to another emulated core it waited for that core's threads instead.
-// Console, A/B in play (2026-12-23, seven rounds below 30 fps): about 27 fps with the lane, 25 without.
-// SCBL_LANE_THREADS="name,name" (0: none)
-static bool lane_thread(const std::string& name) {
-    static const std::string list = [] {
+// (scbl-nx) threads on extra lanes (kLane) by name, each on one of its own:
+// - Particles shares core 1 with the main thread, so one of them always waits for the other, and core 1 is ~95% busy in
+//   heavy scenes. It held core 1 for 5.5 ms a frame while the main thread was ready to go on (event trace, console,
+//   2026-12-23); moved to another emulated core it waited for that core's threads instead. A/B in play, seven rounds below
+//   30 fps: about 27 fps with the lane, 25 without.
+// - AnimThread2 (on core 0, SCBL_THREAD_CORES) started 3.9 ms a frame late, although it goes before the game's rendering
+//   thread there: that one is often taken off its host core while it holds core 0. The main thread waits for AnimThread2
+//   even when AnimThread1 has done all the work meanwhile (same trace). On the Wii U the two are on different cores too.
+// SCBL_LANE_THREADS="name[=host core mask],..." (0: none; the masks count on the Switch only)
+static int lane_of(const std::string& name, uint32_t& mask) {
+    struct Item { std::string name; uint32_t mask; };
+    static const std::vector<Item> list = [] {
         const char* e = getenv("SCBL_LANE_THREADS");
+        const char* def = "Blacklist::Particles,Blacklist::AnimThread2=0x9";
 #ifdef __SWITCH__
-        const char* const def = cores::allowed() ? "Blacklist::Particles" : "0";  // (needs the fourth core's room)
-#else
-        const char* const def = "Blacklist::Particles";
+        if (!cores::allowed()) def = "0";  // (needs the fourth core's room)
 #endif
         const std::string spec = e ? e : def;
-        return spec == "0" ? std::string() : "," + spec + ",";
+        std::vector<Item> l;
+        for (size_t pos = 0; spec != "0" && pos < spec.size();) {
+            const size_t end = std::min(spec.find(',', pos), spec.size());
+            const std::string item = spec.substr(pos, end - pos);
+            const size_t eq = item.find('=');
+            if (!item.empty() && l.size() < kLanes)
+                l.push_back({item.substr(0, eq), eq == std::string::npos ? 0u : uint32_t(strtoul(item.c_str() + eq + 1, nullptr, 0)) & 0xF});
+            pos = end + 1;
+        }
+        return l;
     }();
-    return !list.empty() && list.find("," + name + ",") != std::string::npos;
+    for (size_t i = 0; i < list.size(); i++)
+        if (list[i].name == name) { mask = list[i].mask; return int(kLane + i); }
+    return -1;
 }
 HLE(coreinit, OSSetThreadName) {
     st32(arg(c, 0) + osthread::kName, arg(c, 1));
@@ -1390,10 +1410,12 @@ HLE(coreinit, OSSetThreadName) {
             ht->prio = prio;  // (applies at its next schedule)
         }
     }
-    if (!name.empty() && lane_thread(name)) {
+    uint32_t lane_mask = 0;
+    if (const int lane = name.empty() ? -1 : lane_of(name, lane_mask); lane >= 0) {
         if (HostThread* ht = host_thread(arg(c, 0)); ht && ht->lane < 0) {
-            LOG("[thread] \"%s\" on the extra lane beside core %u (SCBL_LANE_THREADS)", name.c_str(), ht->core);
-            ht->lane = int(kLane);  // (applies at its next schedule)
+            LOG("[thread] \"%s\" on extra lane %d beside core %u (SCBL_LANE_THREADS)", name.c_str(), lane - int(kLane), ht->core);
+            ht->lane_mask = lane_mask;
+            ht->lane = lane;  // (applies at its next schedule)
         }
     }
     const int core = name.empty() ? -1 : moved_core(name);

@@ -1,7 +1,8 @@
 // (scbl-nx) Compares settings at one spot of one run: SCBL_AB=<what>[+<what>...]:<seconds a phase>. It goes round, first
 // everything on, then each named thing off (or as before):
-//   lane    the extra lane for Particles (threads.cpp, SCBL_LANE_THREADS)
-//   narrow  the lane kept off host core 1 (cores_switch.h)
+//   lane    the extra lanes (threads.cpp, SCBL_LANE_THREADS), all of them
+//   anim    the second lane (AnimThread2)
+//   narrow  the first lane (Particles) kept off host core 1 (cores_switch.h)
 //   rays    the native Havok ray queries
 //   pad     the GamePad's UI left out (pad_ui.cpp)
 // The player stands still for a minute or two; the log then has the frame rate of each phase. The first second after a
@@ -19,8 +20,8 @@
 namespace ab {
 std::atomic<bool> g_native_rays{true}, g_skip_pad_ui{true};
 namespace {
-enum Phase { kAllOn, kNoLane, kNarrow, kNoRays, kPadUi, kPhases };
-const char* const kNames[kPhases] = {"all on", "no lane", "lane on 2+3", "no native rays", "GamePad UI"};
+enum Phase { kAllOn, kNoLane, kNoAnim, kNarrow, kNoRays, kPadUi, kPhases };
+const char* const kNames[kPhases] = {"all on", "no lanes", "no anim lane", "lane on 2+3", "no native rays", "GamePad UI"};
 struct Sum {
     double ms = 0, worst = 0;
     int frames = 0;
@@ -28,7 +29,7 @@ struct Sum {
     void add(double v) { ms += v; frames++; if (v > worst) worst = v; }
 };
 void apply(int p) {
-    threads::set_lane(p != kNoLane, p != kNoLane && p != kNarrow);
+    threads::set_lanes(p == kNoLane ? 0 : p == kNoAnim ? ~2u : ~0u, p != kNoLane && p != kNarrow);
     g_native_rays.store(p != kNoRays, std::memory_order_relaxed);
     g_skip_pad_ui.store(p != kPadUi, std::memory_order_relaxed);
 }
@@ -37,16 +38,17 @@ void apply(int p) {
 void on_swap() {
     using clock = std::chrono::steady_clock;
     static double seconds = 8;
-    static bool use[kPhases] = {true, false, false, false, false};
+    static bool use[kPhases] = {true};
     static const bool active = [] {
         const char* e = getenv("SCBL_AB");
         if (!e || !*e || *e == '0') return false;
         if (const char* p = strchr(e, ':'); p && atof(p + 1) >= 2) seconds = atof(p + 1);
         use[kNoLane] = strstr(e, "lane");
+        use[kNoAnim] = strstr(e, "anim");
         use[kNarrow] = strstr(e, "narrow");
         use[kNoRays] = strstr(e, "rays");
         use[kPadUi] = strstr(e, "pad");
-        const bool ok = use[kNoLane] || use[kNarrow] || use[kNoRays] || use[kPadUi];
+        const bool ok = use[kNoLane] || use[kNoAnim] || use[kNarrow] || use[kNoRays] || use[kPadUi];
         LOG("[ab] test \"%s\", %.0f s a phase%s", e, seconds, ok ? "" : ": unknown, off");
         return ok;
     }();
