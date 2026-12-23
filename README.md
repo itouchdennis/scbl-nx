@@ -138,7 +138,8 @@ The port is tested on an original Switch (V1, Erista) with a HOME-menu forwarder
 
 Set the clocks with an overclocking tool such as Horizon OC or sys-clk-OC (the port does not set them itself). At
 these clocks quiet scenes hold 30 fps; big fights and rooms with many lights still drop to about 22-28 fps. Newer
-consoles (Mariko: V2, Lite, OLED) can run the GPU faster and should do better. Overclocking is at your own risk.
+consoles (Mariko: V2, Lite, OLED) can run the GPU faster and should do better. On a Switch OLED (handheld, CPU at
+1785 MHz, profile-guided build of v0.8.0) one mission part held 30 fps most of the time. Overclocking is at your own risk.
 
 Overlays that show a game's frame rate through SaltyNX (Status Monitor, Horizon OC's overlay) show it for the port too.
 
@@ -181,10 +182,14 @@ SCBL_SHOW_FPS=1
 | `SCBL_SHADOW_SIZE` | `0`, `640` to `2048` (pixels) | `640` | Size of the shadow map. `640` (the default) is faster in shadowed and lamp-lit scenes than the game's own `880`, with blockier shadow edges; `0` or `880` gives the game's own. Smaller values are raised to 640 (at 512 a mission's loading hung). |
 | `SCBL_THREAD_CORES` | `0`, or `name=core,...` | AnimThread1 to core 1; with the fourth core also AnimThread2 to core 0 | Which of the game's threads run on which emulated core; `0` turns the move off. |
 | `SCBL_THREAD_PRIO` | `0`, or `name=priority,...` (lower runs first) | AnimThread2 at 11, Particles at 17 | Priorities of the game's threads; the default lets the animation jobs the main thread waits for run before the particles. `0` keeps the game's own. |
+| `SCBL_LANE_THREADS` | `0`, or `name[=host core mask],...` | Particles and AnimThread2 with the fourth core, else `0` | Threads of the game that get a scheduler of their own beside the Wii U's three cores, so that they no longer wait for the main or the rendering thread. `0`: none. |
+| `SCBL_PAD_UI` | `0`, `1` | `0` | `1`: always draw the interface of the Wii U GamePad's screen, also while the port does not show that screen. |
 | `SCBL_NATIVE_AUDIO` | `1`, `0`, `check` | `1` | The game's ADPCM audio decoder as native code (less CPU load in dialogue-heavy scenes). `0`: the game's own code; `check`: runs both and logs any difference. |
 | `WWHD_AUDIO_LATENCY_MS` | `20` to `300` | `20` | Sound queued ahead of the console's output. Raise it (e.g. `40`, `80`) if the sound crackles or drops out; higher values make sounds come later than what they belong to. |
 | `SCBL_AUDOUT_FRAMES` | `64` to `1024` | `128` | Size of each of the console's four output buffers (48 kHz frames). Raise it (e.g. `256`) if the sound crackles; each step adds latency. |
 | `SCBL_NATIVE_MOPP` | `1`, `0`, `check` | `1` | Havok's collision tree queries (MOPP) as native code (less CPU load in fights and busy rooms). `0`: the game's own code; `check`: runs both and logs any difference. |
+| `SCBL_GC_WAIT` | `1`, `0` | `1` | The game's garbage collector waits for its helper thread (it should, but does not in the original: crashes after parts of a level were unloaded). `0`: as in the original. |
+| `SCBL_INVINCIBLE` | `0`, `1` | `0` (off) | The player takes no damage (a test aid). |
 | `SCBL_STATS` | `0`, `1` | `0` (off) | For bug reports: statistics in the log every 5 seconds. |
 | `SCBL_PROFILE` | seconds, e.g. `20` | off | For bug reports: pressing both sticks in (L3+R3) for a second records a CPU profile of that many seconds into `logs/`. Without it, L3+R3 records two frames and their pictures into `captures/`. |
 
