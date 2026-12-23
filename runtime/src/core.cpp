@@ -397,10 +397,41 @@ extern "C" void ppc_keep_failed(Cpu* c, int reg, uint32_t fn) {
     fatal("callee-saved %s%d changed across a call in %08X (lr=%08X)", reg < 32 ? "r" : "f", reg % 32, fn, c->lr);
 }
 
+// (scbl-nx) a call through a pointer that is no function, mostly a virtual call on a freed object: what the
+// registers point to and the game's call chain go into the log first
+[[noreturn]] static void bad_branch(Cpu* c, uint32_t pc) {
+    auto readable = [](uint32_t a, uint32_t bytes) {
+        return !(a & 3) && a >= mem::kMem2Start && a < mem::kMem2End && bytes <= mem::kMem2End - a;
+    };
+    auto dump = [&](const char* what, uint32_t a, uint32_t lines) {
+        if (!readable(a, lines * 32)) return;
+        LOG("[bad call] %s", what);
+        for (uint32_t i = 0; i < lines; i++, a += 32)
+            LOG("[bad call]   %08X: %08X %08X %08X %08X %08X %08X %08X %08X", a, ld32(a), ld32(a + 4), ld32(a + 8),
+                ld32(a + 12), ld32(a + 16), ld32(a + 20), ld32(a + 24), ld32(a + 28));
+    };
+    for (int i = 0; i < 32; i += 8)
+        LOG("[bad call] r%-2d %08X %08X %08X %08X %08X %08X %08X %08X", i, c->r[i], c->r[i + 1], c->r[i + 2], c->r[i + 3],
+            c->r[i + 4], c->r[i + 5], c->r[i + 6], c->r[i + 7]);
+    dump("object (r3)", c->r[3], 10);
+    // the engine's objects keep their vtable at +0x28, other classes mostly at +0
+    for (uint32_t at : {0x28u, 0u})
+        if (readable(c->r[3] + at, 4)) dump(at ? "vtable (r3+28)" : "vtable (r3+0)", ld32(c->r[3] + at), 8);
+    if (c->r[31] != c->r[3]) dump("r31", c->r[31], 4);
+    uint32_t sp = c->r[1];
+    for (int i = 0; i < 24 && readable(sp, 8); i++) {
+        const uint32_t next = ld32(sp);
+        if (next <= sp || !readable(next, 8)) break;
+        LOG("[bad call] called from %08X (frame %08X)", ld32(next + 4), next);
+        sp = next;
+    }
+    fatal("indirect branch to unknown address %08X (lr=%08X ctr=%08X)", pc, c->lr, c->ctr);
+}
+
 extern "C" void ppc_dispatch(Cpu* c) {
     if (mainprof::on(c)) mainprof::bump(mainprof::g_dispatches);
     PpcFunc f = dispatch::lookup(c->pc);
-    if (!f) fatal("indirect branch to unknown address %08X (lr=%08X ctr=%08X)", c->pc, c->lr, c->ctr);
+    if (!f) bad_branch(c, c->pc);
     if (c->pc - dispatch::kSlotBase < dispatch::kSlotSize ||
         c->pc - mem::kHleFuncBase < dispatch::kHostSize) {
         ppc_host_call(c, f);
@@ -420,7 +451,7 @@ static void ppc_return_now(Cpu*) {}
 extern "C" PpcFunc ppc_ijump_resolve(Cpu* c, uint64_t* slot) {
     const uint32_t pc = c->pc;
     PpcFunc f = dispatch::lookup(pc);
-    if (!f) fatal("indirect branch to unknown address %08X (lr=%08X ctr=%08X)", pc, c->lr, c->ctr);
+    if (!f) bad_branch(c, pc);
     if (host_target(pc)) {  // a tail jump: the call, then straight back to the jump site's caller
         ppc_host_call(c, f);
         return ppc_return_now;
@@ -437,7 +468,7 @@ extern "C" PpcFunc ppc_ijump_resolve(Cpu* c, uint64_t* slot) {
 extern "C" void ppc_icall_miss(Cpu* c, uint64_t* slot) {
     const uint32_t pc = c->pc;
     PpcFunc f = dispatch::lookup(pc);
-    if (!f) fatal("indirect branch to unknown address %08X (lr=%08X ctr=%08X)", pc, c->lr, c->ctr);
+    if (!f) bad_branch(c, pc);
     if (host_target(pc)) {
         ppc_host_call(c, f);
         return;
