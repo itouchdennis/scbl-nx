@@ -30,3 +30,5 @@
 0215FFB0
 02164F54
 02167444
+# (scbl-nx) UObject::ProcessAsyncCollectGarbage, the garbage collector's slice per frame (SCBL_GC_SLICE_US, SCBL_GC_LOG): runtime/src/scbl/gc.cpp
+021283DC

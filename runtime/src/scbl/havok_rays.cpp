@@ -5,6 +5,7 @@
 #include <cstdlib>
 
 #include "runtime.h"
+#include "cheats.h"
 #include "havok_rays.h"
 
 extern "C" void f_041B4548_orig(Cpu* c);
@@ -62,6 +63,7 @@ extern "C" void hook_041B4548(Cpu* c) {
 
 // hkpMoppAabbCastVirtualMachine::queryRayOnTree, the same arguments
 extern "C" void hook_041B21C8(Cpu* c) {
+    cheats::tick(c);
     if (!enabled()) f_041B21C8_orig(c);
     else run<true>(c);
 }
