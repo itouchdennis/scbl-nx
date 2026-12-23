@@ -40,3 +40,6 @@
 020AF4C4
 # (scbl-nx) CSCAnimThreading::StartWork: the third animation thread always works too (SCBL_ANIM3): runtime/src/scbl/anim_threads.cpp
 02234DD0
+# (scbl-nx) UObject::~UObject and the garbage collector's list insert (TArray<UObject*>::AddItem): references to freed objects (SCBL_GC_CHECK): runtime/src/scbl/gc.cpp
+02119AF0
+02126FC4

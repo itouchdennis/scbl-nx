@@ -7,6 +7,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
+#include <string>
 
 #include "runtime.h"
 
@@ -35,6 +36,36 @@ static void collect_tick(Cpu* c, uint32_t n) {
     c->preempt = preempt;
 }
 
+// SCBL_TEST_UNLOAD_S=<n>: unloads another part of the level every n seconds, as a level's scripts do
+// (ULevel::AsyncLevelUnload), for the crash after it (scbl/gc.cpp)
+static void unload_tick(Cpu* c, uint32_t n) {
+    static const char* const e = getenv("SCBL_TEST_UNLOAD_S");
+    if (!e || n % 64 || threads::current_thread() != g_main_thread) return;
+    static auto next = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    if (std::chrono::steady_clock::now() < next || ld32(0x10AB2998)) return;
+    next = std::chrono::steady_clock::now() + std::chrono::milliseconds((int64_t)(atof(e) * 1000));
+    const uint32_t engine = ld32(kEngine);
+    const uint32_t level = object(engine) ? ld32(engine + 0x190) : 0;
+    if (!object(level) || !(ld32(level + 0x520) & 0x00800000)) return;
+    constexpr uint32_t kStatus = 0x1107A958, kStatusSize = 0x28;  // by sublevel number: +0 state, +8 its ULevel
+    std::string states;
+    int pick = -1;
+    for (int i = 0; i < 64; i++) {
+        const uint32_t s = kStatus + i * kStatusSize, state = ld32(s), sub = ld32(s + 8);
+        if (!state && !sub) continue;
+        states += " " + std::to_string(i) + ":" + std::to_string(state) + (sub ? "+" : "");
+        if (pick < 0 && state && state != 3 && object(sub)) pick = i;
+    }
+    LOG("[test] level parts (number:state, + = in memory):%s; unloading %d", states.c_str(), pick);
+    if (pick < 0) return;
+    const Cpu saved = *c;
+    c->r[1] = (c->r[1] - 0x200) & ~0xFu;
+    guest_call(c, 0x02648D18, {level, (uint32_t)pick, 0, 0});
+    const uint8_t preempt = c->preempt;
+    *c = saved;
+    c->preempt = preempt;
+}
+
 static void reload_tick(uint32_t n) {
     static const char* const e = getenv("SCBL_TEST_RELOAD_S");
     if (!e || n % 64) return;
@@ -57,6 +88,7 @@ void tick(Cpu* c) {
     const uint32_t n = count.fetch_add(1, std::memory_order_relaxed);
     reload_tick(n);
     collect_tick(c, n);
+    unload_tick(c, n);
     if (!on || n % 64) return;
     const Cpu saved = *c;
     c->r[1] = (c->r[1] - 0x200) & ~0xFu;
