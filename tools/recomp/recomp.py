@@ -74,6 +74,7 @@ from rpx import R_PPC_ADDR16_HA, R_PPC_ADDR16_LO, R_PPC_ADDR16_HI
 import ppc2c
 import crlive
 import leaflocal
+import nativefn
 import rawstore
 import stackplain
 
@@ -116,6 +117,9 @@ GQR_STATIC = ppc2c.pass_on("WWHD_RECOMP_GQR")
 RAWSTORE = ppc2c.pass_on("WWHD_RECOMP_RAWSTORE")
 # (scbl-nx) stack accesses plain (stackplain.py): on unless WWHD_RECOMP_STACKPLAIN=0
 STACKPLAIN = os.environ.get("WWHD_RECOMP_STACKPLAIN", "1") != "0"
+# (scbl-nx) long-branch thunks as direct jumps, small hot functions as host C (nativefn.py): on unless
+# WWHD_RECOMP_NATIVEFN=0
+NATIVEFN = os.environ.get("WWHD_RECOMP_NATIVEFN", "1") != "0"
 
 
 def unknown_build_message(path):
@@ -145,6 +149,7 @@ DATA_IMPORT_STRIDE = 0x1000
 
 class Recompiler(fork_passes.ForkPasses):  # (this fork)
     raw_stores = 0     # rawstore.py statistics (report.txt)
+    thunk_targets = {}  # (scbl-nx) long-branch thunks (nativefn.py)
     single_stores = 0
 
     def __init__(self, path, build=None, mod_hooks=False, decomp_hooks=None, preserve_registers=False):
@@ -310,6 +315,9 @@ class Recompiler(fork_passes.ForkPasses):  # (this fork)
             if tgt <= addr:  # loop back-edge: re-read guest memory (spin waits, see PPC_LOOP in ppc.h)
                 return "PPC_LOOP(); goto L_%08X;" % tgt
             return "goto L_%08X;" % tgt
+        name = self.thunk_call(tgt)  # (scbl-nx) nativefn.py
+        if name:
+            return "MUSTTAIL return %s(c);" % name
         if tgt in self.entries:
             return "MUSTTAIL return f_%08X(c);" % self.sym(tgt)
         return "c->pc = 0x%08Xu; MUSTTAIL return ppc_dispatch(c);" % tgt
@@ -324,6 +332,9 @@ class Recompiler(fork_passes.ForkPasses):  # (this fork)
             return "%s(c);" % self.imp_name(slot)
         if addr in self.p.undef_calls:
             return "ppc_unimplemented(c, 0x%08Xu, 0); /* call to undefined symbol */" % addr
+        name = self.thunk_call(tgt)  # (scbl-nx) nativefn.py
+        if name:
+            return "%s(c);" % name
         if tgt in self.entries:
             return "f_%08X(c);" % self.sym(tgt)
         return "c->pc = 0x%08Xu; ppc_dispatch(c);" % tgt
@@ -355,6 +366,20 @@ class Recompiler(fork_passes.ForkPasses):  # (this fork)
     def imp_name(self, slot):
         lib, name, kind = self.imports[slot]
         return "imp_%s_%s" % (c_ident(lib.replace(".rpl", "")), c_ident(name))
+
+    def thunk_call(self, tgt):
+        """(scbl-nx) the C function behind a long-branch thunk (nativefn.py), or None"""
+        target = self.thunk_targets.get(tgt)
+        return None if target is None else self.native_call_name(target)
+
+    def native_call_name(self, addr):
+        """(scbl-nx) nativefn.py: the C function at a game address, or None"""
+        if addr in self.entries:
+            return "f_%08X" % self.sym(addr)
+        if addr in self.imports and self.imports[addr][2] == "f":
+            self.used_imports.add(addr)
+            return self.imp_name(addr)
+        return None
 
     # --- emission ---
     def emit_function(self, start):
@@ -420,7 +445,12 @@ class Recompiler(fork_passes.ForkPasses):  # (this fork)
             out.append("    ppc_unimplemented(c, 0x%08Xu, 0); /* fell off end of text */" % self.cur_end)
         out.append("}")
         self.fork_end_function(hooked, body)  # (this fork)
-        return "\n".join(out), len(body)
+        text = "\n".join(out)
+        if NATIVEFN and not hooked and start not in self.sites:  # (scbl-nx)
+            new = nativefn.transform(text, self.native_call_name)
+            if new is not text:
+                self.inlinable, text = False, new
+        return text, len(body)
 
     def run(self, outdir, per_file):
         os.makedirs(outdir, exist_ok=True)
@@ -431,6 +461,9 @@ class Recompiler(fork_passes.ForkPasses):  # (this fork)
         self.used_imports = set()
         self.imm_override = self.imm_override
         self.fork_prepare()  # (this fork)
+        if NATIVEFN:  # (scbl-nx) only now: every function entry is known
+            self.thunk_targets = {a: t for a, t in nativefn.thunks(self.p.word, self.sorted_entries, self.p.text_hi).items()
+                                  if a not in self.hooks and a not in self.sites}
         self.ordinal = {e: i for i, e in enumerate(self.sorted_entries)}
         self.fork_summaries()  # (this fork)
         files = self.fork_write_code(outdir, per_file)  # (this fork: hot layout, inline leaves)

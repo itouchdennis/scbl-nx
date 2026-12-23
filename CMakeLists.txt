@@ -53,7 +53,7 @@ set(RUNTIME_SOURCES
   ${R}/hle/fs.cpp ${R}/hle/fs_problems.cpp ${R}/hle/padscore.cpp ${R}/hle/swkbd.cpp ${R}/hle/system_stubs.cpp
   ${R}/hle/ax.cpp
   ${R}/game_clock.cpp ${R}/native_quiescence.cpp ${R}/crash_memory.cpp ${R}/fixed_seed.cpp ${R}/main_profile.cpp
-  ${R}/write_watch.cpp ${R}/scbl/stubs.cpp ${R}/scbl/stubs_vulkan.cpp ${R}/platform/wayland_startup.cpp ${R}/scbl/write_trace.cpp ${R}/scbl/heap_check.cpp ${R}/scbl/audio_native.cpp ${R}/scbl/graphics_options.cpp ${R}/scbl/havok_native.cpp ${R}/scbl/visibility_hooks.cpp ${R}/scbl/settings_menu.cpp ${R}/scbl/sound_trace.cpp ${R}/hle/scbl_coreinit.cpp ${R}/hle/scbl_offline.cpp
+  ${R}/write_watch.cpp ${R}/scbl/stubs.cpp ${R}/scbl/stubs_vulkan.cpp ${R}/platform/wayland_startup.cpp ${R}/scbl/write_trace.cpp ${R}/scbl/heap_check.cpp ${R}/scbl/audio_native.cpp ${R}/scbl/graphics_options.cpp ${R}/scbl/havok_native.cpp ${R}/scbl/havok_rays.cpp ${R}/scbl/visibility_hooks.cpp ${R}/scbl/settings_menu.cpp ${R}/scbl/sound_trace.cpp ${R}/hle/scbl_coreinit.cpp ${R}/hle/scbl_offline.cpp
   ${R}/render_prof.cpp ${R}/perf_metrics.cpp)
 # the renderer: vulkan (SDL3 window, Linux and Windows) or null (draws nothing: headless runs, CI)
 set(SCBL_RENDERER vulkan CACHE STRING "vulkan or null (the Switch: deko3d)")
@@ -76,6 +76,8 @@ else()
        ${R}/cloud_scene.cpp ${R}/background_shaders.cpp ${R}/audio_out.cpp)
 endif()
 set_source_files_properties(${GX2_SOURCES} PROPERTIES COMPILE_OPTIONS "-include;${CEMU_DIR}/cemu_shim.h")
+# (rounds as the game's code does: a fused multiply-add would take other branches, tools/scbl/check_havok_rays.py)
+set_source_files_properties(${R}/scbl/havok_rays.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 add_executable(scbl ${RUNTIME_SOURCES} ${GX2_SOURCES})
 target_include_directories(scbl PRIVATE runtime/include ${R} ${R}/gx2 runtime/third_party/fmt/include)
 target_compile_options(scbl PRIVATE -fno-strict-aliasing -w)

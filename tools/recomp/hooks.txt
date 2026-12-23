@@ -10,8 +10,10 @@
 04E6A540
 # (scbl-nx) Details::BuildShadowParams: the shadow map size (SCBL_SHADOW_SIZE): runtime/src/scbl/graphics_options.cpp
 021A9F50
-# (scbl-nx) Havok MOPP queries as host code (SCBL_NATIVE_MOPP): runtime/src/scbl/havok_native.cpp
+# (scbl-nx) Havok MOPP queries as host code (SCBL_NATIVE_MOPP): runtime/src/scbl/havok_native.cpp; the ray walks: havok_rays.cpp
 041BEDAC
+041B4548
+041B21C8
 # (scbl-nx) VisibilityPass::ProcessQueryResults: late light queries visible: runtime/src/scbl/visibility_hooks.cpp
 038FAACC
 # (scbl-nx) the port's settings rows in the pause menu (Video and UI): runtime/src/scbl/settings_menu.cpp

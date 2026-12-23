@@ -38,7 +38,27 @@ single; `fmadds` / `ps_madd` as the translation computes them), or the node choi
 - `hkpMoppObbVirtualMachine::queryAabbOnTree` (041BEDAC): done, `runtime/src/scbl/havok_native.cpp`, default on since
   v0.6.0. Linux check: 160000 calls, no difference.
 
-## The long ray (041B4548): what its leaves do (notes, 2026-11-30)
+- `hkpMoppLongRayVirtualMachine::queryRayOnTree` (041B4548) and `hkpMoppAabbCastVirtualMachine::queryRayOnTree`
+  (041B21C8): the walk is native (`runtime/src/scbl/havok_rays.h`, hooks in `havok_rays.cpp`, 2026-12-23). A leaf goes
+  to the game's own function, started at that node with the same query, key offset and chunk: a leaf has no children, so
+  that call does the shape lookup, the filter, the collector and the early-out as always, and returns. The native walk
+  reads the early-out back after each child, where the game's code does.
+  `tools/scbl/check_havok_rays.py` runs both on random trees and segments (every opcode, nested rescales and chunk jumps,
+  the early-out lowered at random) and compares the leaves, their order, the segment and the fractions bit for bit:
+  38 million queries, no difference. About twice as fast on a PC; not measured on the console yet.
+  The file must be built with `-ffp-contract=off`: with fused multiply-adds both walks take other branches.
+
+## Small functions (tools/recomp/nativefn.py)
+A console profile of the rain level (2026-12-22) also showed small helpers: `__gh_udiv64` (a 64-bit division as a shift
+loop, ~3% of core 1), `FBox::Intersect`, the particle buffer's getter, and the linker's long-branch thunks (1749 of them,
+25000 direct call sites, each looking its constant target up at run time). A hook would make all their callers reload their
+registers, so the recompiler replaces only the function's body, and only when the game's instructions are the expected
+ones (CRC). `tools/recomp/check_nativefn.py` compares each body with the translation.
+
+What the same profile ruled out: single/double conversions are 3.5% of the hot functions' instructions, while nearly half
+of the samples stand on a load. The main thread mostly waits for memory, so float locals would gain little.
+
+## What the long ray's leaves do (notes, 2026-11-30)
 Unlike the OBB walk, a leaf is handled inside the function, through the game's virtual functions:
 1. the child shape: `shapeContainer->getChildShape(key, buffer)` (vtable +0x34 of `*(query+0x64)`); the 512-byte
    buffer comes from the thread's hkLifoAllocator (`allocateFromNewSlab` when the slab is full, `slowBlockFree` after)
