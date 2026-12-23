@@ -7,7 +7,7 @@ layout(binding = 0) uniform sampler2D scan;
 layout(std140, binding = 0) uniform Present {
     vec4 grade;    // exposure, contrast, saturation, gamma
     ivec4 encode;  // x: encode as sRGB; y: the picture's image has an sRGB format (sampling decoded it);
-                   // z: FSR 1: 1 EASU upscale (the picture is smaller than the window), 2 RCAS sharpening (same size)
+                   // z: FSR 1: 1 EASU upscale (the picture is smaller than the window), 2 RCAS sharpening (same size or smaller)
 };
 vec3 srgb_encode(vec3 c) { return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c)); }
 vec4 srgb_encode(vec4 c) { return mix(c * 12.92, 1.055 * pow(c, vec4(1.0 / 2.4)) - 0.055, step(vec4(0.0031308), c)); }
@@ -104,11 +104,11 @@ vec3 easu() {
 }
 
 // ---- FSR 1 RCAS (ffx_fsr1.h FsrRcasF, GLSL port): contrast-adaptive sharpening from the pixel and its four
-// neighbours, on a picture of the window's size (encode.z == 2). 0.25 stops of sharpness (AMD's default is 0.2).
+// neighbours (encode.z == 2); on a picture smaller than the window, filtered, the upscale with it in one step. 0.25 stops of sharpness (AMD's default is 0.2).
 vec3 rcas() {
-    // the sampler is nearest and clamps to the edge, and the picture is the window's size and fills its image (see
-    // easu_in): the output pixel's centre is the texel's centre, and a fixed offset reaches a neighbour (the edge
-    // repeats itself)
+    // the sampler clamps to the edge and the picture fills its image (see easu_in). At the window's size it is nearest:
+    // the output pixel's centre is the texel's centre, and a fixed offset reaches a neighbour (the edge repeats
+    // itself). For a smaller picture it is linear: the five taps are filtered ones, a texel of the picture apart
     vec3 b = rcas_in(textureOffset(scan, uv, ivec2(0, -1)).rgb);
     vec3 d = rcas_in(textureOffset(scan, uv, ivec2(-1, 0)).rgb);
     vec3 e = rcas_in(texture(scan, uv).rgb);

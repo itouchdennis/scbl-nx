@@ -510,8 +510,13 @@ struct PresentUbo {  // present_fsh.glsl, std140
 // GamePad picture is not the one shown
 std::atomic<int> g_padRect[4] = {0, 0, 0, 0};
 std::atomic<bool> g_gamepadView{true};  // the GamePad picture (the controller acts as the GamePad by default)
-// FSR 1's EASU for a picture smaller than the window, RCAS sharpening at its size (gfxsw::fsr); (scbl-nx) SCBL_FSR=1
-// in env.txt or the pause menu's row (scbl/settings_menu.cpp)
+// FSR 1 (gfxsw::fsr; SCBL_FSR in env.txt or the pause menu's row, scbl/settings_menu.cpp): RCAS sharpening. (scbl-nx) A
+// picture smaller than the window goes through it too, its taps filtered: EASU took 6.3 ms of a 33 ms frame at the
+// handheld's 460 MHz, this 2.7, and from 0.75 on they look alike. SCBL_FSR=2: EASU for those, as before 2026-12-23
+const bool g_easu = [] {
+    const char* e = getenv("SCBL_FSR");
+    return e && atoi(e) == 2;
+}();
 std::atomic<bool> g_fsr{[] {
     const char* e = getenv("SCBL_FSR");
     return !(e && *e && atoi(e) == 0);  // (on unless SCBL_FSR=0, 2026-12-01)
@@ -554,13 +559,13 @@ bool draw_picture(const PresentSource& src, bool capture, bool corner = false) {
     const bool exact = src.pw == uint32_t(w) && src.ph == uint32_t(h);
     const bool unorm = unorm_picture(*src.surface);
     const int fsr = g_fsr.load(std::memory_order_relaxed) && unorm
-                        ? (src.pw < uint32_t(w) && src.ph < uint32_t(h) ? 1 : exact ? 2 : 0)  // EASU, or RCAS alone at the window's size
+                        ? (exact ? 2 : src.pw < uint32_t(w) && src.ph < uint32_t(h) ? (g_easu ? 1 : 2) : 0)
                         : 0;
     static int fsrLogged = -1;
     if (!corner && fsr != fsrLogged) {
         fsrLogged = fsr;
         LOG("[dk] present: FSR 1 %s (%s picture %ux%u%s in %dx%d)",
-            fsr == 1 ? "EASU upscale" : fsr == 2 ? "RCAS sharpening" : "not applied", pad ? "GamePad" : "TV", src.pw, src.ph,
+            fsr == 1 ? "EASU upscale" : fsr == 2 ? (exact ? "RCAS sharpening" : "filtered upscale with RCAS sharpening") : "not applied", pad ? "GamePad" : "TV", src.pw, src.ph,
             unorm ? "" : ", not UNORM", w, h);
     }
     PresentUbo p{{g.exposure, g.contrast, g.saturation, g.gamma}, {encode ? 1 : 0, src.srgb ? 1 : 0, fsr, 0}};
@@ -655,6 +660,9 @@ struct DynamicRes {
     uint64_t windowStart = 0, frames = 0, behind = 0;
     uint64_t lastDown = 0, lastUp = 0, backoff = 4'000'000'000ull, calmSince = 0;
     uint32_t idleSamples = 0;  // sampled frames in a row with enough GPU time to spare
+    uint32_t fullSamples = 0;  // and with none: over kFrameMs of work without a pause before it
+    static constexpr double kFrameMs = 31.5, kPauseMs = 2.5;
+    double lastBusy = 0;
     bool settle = false;
     uint64_t idleSeen = 0;     // GpuPasses frames already looked at
     void setup() {
@@ -697,7 +705,7 @@ struct DynamicRes {
         windowStart = frames = behind = 0;
         lastDown = lastUp = calmSince = 0;
         backoff = 4'000'000'000ull;
-        idleSamples = 0;
+        idleSamples = fullSamples = 0;
         settle = true;
     }
     void frame(uint64_t now, bool gpuBehind, double idleMs, double busyMs, uint64_t passFrames) {
@@ -725,6 +733,11 @@ struct DynamicRes {
             const float next = std::min(hi, scale + 0.05f);
             const double grow = double(next * next) / double(scale * scale) - 1.0;
             idleSamples = idleMs >= 3.0 + busyMs * grow ? idleSamples + 1 : 0;
+            // (scbl-nx) the limit as the GPU's own times show it. `gpuBehind` hardly ever does here: the game flushes
+            // 17 times a frame, so at its present the GPU is long done with the frame before, and the resolution
+            // stayed where loading had put it (0.85) with 33-38 ms of GPU work a frame, 2026-12-23
+            fullSamples = idleMs < kPauseMs && busyMs > kFrameMs ? fullSamples + 1 : 0;
+            lastBusy = busyMs;
         }
         if (now - windowStart < 500'000'000ull) return;
         const double secs = double(now - windowStart) / 1e9, fps = double(frames) / secs;
@@ -733,6 +746,7 @@ struct DynamicRes {
         frames = behind = 0;
         if (settle) {  // the window after a change (render targets resampled, the GPU's queue draining)
             settle = false;
+            fullSamples = 0;
             return;
         }
         if (fps < 29.0 && behindPct >= 50) {
@@ -746,6 +760,16 @@ struct DynamicRes {
             lastUp = 0;
             idleSamples = 0;
             apply(s, "GPU-bound", fps, behindPct);
+            return;
+        }
+        if (fps < 29.0 && fullSamples >= 2 && scale > lo) {
+            if (lastUp && now - lastUp < 4'000'000'000ull) backoff = std::min<uint64_t>(backoff * 2, 64'000'000'000ull);
+            lastDown = calmSince = now;
+            lastUp = 0;
+            idleSamples = fullSamples = 0;
+            char why[48];
+            snprintf(why, sizeof why, "GPU-bound, %.1f ms a frame", lastBusy);
+            apply(std::max(lo, step_down(scale)), why, fps, behindPct);
             return;
         }
         // (scbl-nx) SCBL_DYNRES_HEADROOM=1: a step down also at 30 fps when the GPU is behind at nearly every present: a
