@@ -38,3 +38,5 @@
 # (scbl-nx) HAL_CAFE::LOCKEDCACHE::GetLC and GetLCOTHER: a buffer of each thread's own (SCBL_PRIVATE_LC): runtime/src/scbl/locked_cache.cpp
 020AF464
 020AF4C4
+# (scbl-nx) CSCAnimThreading::StartWork: the third animation thread always works too (SCBL_ANIM3): runtime/src/scbl/anim_threads.cpp
+02234DD0

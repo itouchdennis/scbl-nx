@@ -5,9 +5,11 @@
 // one: UI::Element::OnRender leaves out the drawing when the byte at +0x1F0 is set and still takes the movie's new state.
 // The movies' logic runs as before.
 // On a PC this saves 0.21 of 0.5 ms a frame (2026-12-23); not measured on the Switch yet.
-// SCBL_PAD_UI=1: drawn as the game does. SCBL_UI_STATS=1: the time per screen, every 300 frames.
+// SCBL_PAD_UI=1: drawn as the game does. SCBL_UI_STATS=1: the time per screen and the most expensive elements (by their
+// virtual table, which names the class: Blacklist.rpx's symbols), every 300 frames.
 #include <chrono>
 #include <cstdlib>
+#include <map>
 
 #include "ab_test.h"
 #include "runtime.h"
@@ -29,6 +31,7 @@ struct Stats {
     uint64_t ns = 0;
     uint32_t movies = 0;
 } g_stats[3];
+std::map<uint32_t, Stats> g_elements;  // by the element's virtual table; with SCBL_UI_STATS only
 
 bool pad_wanted() {
     static const bool always = getenv("SCBL_PAD_UI") && *getenv("SCBL_PAD_UI") == '1';
@@ -56,6 +59,14 @@ extern "C" void hook_0273C58C(Cpu* c) {
     LOG("[ui] per frame: TV %.2f ms (%.1f movies), GamePad %.2f ms (%.1f), TV special %.2f ms (%.1f)",
         g_stats[0].ns / 1e6 / frames, double(g_stats[0].movies) / frames, g_stats[1].ns / 1e6 / frames,
         double(g_stats[1].movies) / frames, g_stats[2].ns / 1e6 / frames, double(g_stats[2].movies) / frames);
+    for (int i = 0; i < 4 && !g_elements.empty(); i++) {
+        auto most = g_elements.begin();
+        for (auto it = g_elements.begin(); it != g_elements.end(); ++it)
+            if (it->second.ns > most->second.ns) most = it;
+        LOG("[ui]   element with table %08X: %.2f ms a frame (%.1f)", most->first, most->second.ns / 1e6 / frames, double(most->second.movies) / frames);
+        g_elements.erase(most);
+    }
+    g_elements.clear();
     for (Stats& s : g_stats) s = {};
     frames = 0;
 }
@@ -71,11 +82,16 @@ extern "C" void hook_0273C2E0(Cpu* c) {
         if (skip) st8(hidden, 0);
         return;
     }
+    const uint32_t table = ld32(c->r[3] + 0x208);  // (UI::Element keeps it behind its members)
     const auto t0 = std::chrono::steady_clock::now();
     if (skip) st8(hidden, 1);
     f_0273C2E0_orig(c);
     if (skip) st8(hidden, 0);
+    const uint64_t ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
+    Stats& e = g_elements[table];
+    e.ns += ns;
+    e.movies++;
     if (screen > 2) return;
-    g_stats[screen].ns += uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
+    g_stats[screen].ns += ns;
     g_stats[screen].movies++;
 }

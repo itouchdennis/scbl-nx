@@ -1375,6 +1375,8 @@ static int forced_prio(const std::string& name) {
 // - AnimThread2 (on core 0, SCBL_THREAD_CORES) started 3.9 ms a frame late, although it goes before the game's rendering
 //   thread there: that one is often taken off its host core while it holds core 0. The main thread waits for AnimThread2
 //   even when AnimThread1 has done all the work meanwhile (same trace). On the Wii U the two are on different cores too.
+// - "Blacklist::AnimThread3=0xD" as a third entry: it always helps the other two (scbl/anim_threads.cpp). Off: no shorter wait
+//   on a PC (2.0 ms a frame with and without it, 2026-12-23), not measured on the console.
 // SCBL_LANE_THREADS="name[=host core mask],..." (0: none; the masks count on the Switch only)
 static int lane_of(const std::string& name, uint32_t& mask) {
     struct Item { std::string name; uint32_t mask; };
@@ -1400,6 +1402,12 @@ static int lane_of(const std::string& name, uint32_t& mask) {
         if (list[i].name == name) { mask = list[i].mask; return int(kLane + i); }
     return -1;
 }
+int threads::lane_named(const char* name) {
+    uint32_t mask = 0;
+    const int lane = lane_of(name, mask);
+    return lane < 0 ? -1 : lane - int(kLane);
+}
+bool threads::lane_on(int lane) { return lane >= 0 && (g_lanes_on.load(std::memory_order_relaxed) >> lane & 1); }
 HLE(coreinit, OSSetThreadName) {
     st32(arg(c, 0) + osthread::kName, arg(c, 1));
     const std::string name = arg(c, 1) ? mem::read_cstr(arg(c, 1)) : std::string();
@@ -2993,37 +3001,50 @@ HLE(coreinit, OSGetSemaphoreCount) {
     ret(c, (uint32_t)sem->count);
 }
 
-// 64 bit atomics on big-endian guest memory; one lock keeps them atomic among themselves
-static std::mutex g_atomic64;
-static uint64_t ld64g(uint32_t a) { return ((uint64_t)ld32(a) << 32) | ld32(a + 4); }
-static void st64g(uint32_t a, uint64_t v) { st32(a, (uint32_t)(v >> 32)); st32(a + 4, (uint32_t)v); }
-HLE(coreinit, OSGetAtomic64) {
-    std::lock_guard<std::mutex> lk(g_atomic64);
-    ret64(c, ld64g(arg(c, 0)));
+// 64 bit atomics on big-endian guest memory
+// (scbl-nx) Each is one host access of 64 bits. They were two of 32 under a lock of their own, but the game writes the
+// halves with stwcx., which does not take that lock: its lock-free queues (hLockFreeQueue: the pool of animation results,
+// the animation threads' models) read head and tail with OSGetAtomic64 and move them with stwcx. An old head with a new
+// tail made an empty queue look full, and the thread took an entry that was not there (a stress test of the algorithm:
+// 64 invalid entries, then a stuck queue; none in 2.5e9 takes with one access). Writes hold the lock of the reservation
+// granule and advance its generation, as ppc_stwcx (ppc.h) does. Guest addresses are 8 byte aligned here, as Cafe OS asks.
+static uint64_t* host64(uint32_t a) { return reinterpret_cast<uint64_t*>(mem::ptr(a & ~7u)); }
+static uint64_t ld64g(uint32_t a) { return __builtin_bswap64(__atomic_load_n(host64(a), __ATOMIC_SEQ_CST)); }
+// replaces the value by next(old) (false: leaves it); returns the old one
+template <typename F>
+static uint64_t update64g(uint32_t a, F next) {
+    const uint32_t b = ppc_res_bucket(a);
+    while (__atomic_test_and_set(&g_ppc_res_lock[b], __ATOMIC_ACQUIRE)) {}
+    uint64_t raw = __atomic_load_n(host64(a), __ATOMIC_SEQ_CST), v;
+    bool stored = false;
+    do {
+        v = __builtin_bswap64(raw);
+        if (!next(v)) break;
+        // (a plain store may come in between: ordinary guest stores do not take the lock)
+        stored = __atomic_compare_exchange_n(host64(a), &raw, __builtin_bswap64(v), false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+    } while (!stored);
+    if (stored) __atomic_fetch_add(&g_ppc_res_gen[b], 1, __ATOMIC_RELEASE);
+    __atomic_clear(&g_ppc_res_lock[b], __ATOMIC_RELEASE);
+    return __builtin_bswap64(raw);
 }
+HLE(coreinit, OSGetAtomic64) { ret64(c, ld64g(arg(c, 0))); }
 HLE(coreinit, OSSetAtomic64) {
-    std::lock_guard<std::mutex> lk(g_atomic64);
-    st64g(arg(c, 0), arg64(c, 5));
+    const uint64_t n = arg64(c, 5);
+    update64g(arg(c, 0), [n](uint64_t& v) { v = n; return true; });
 }
 HLE(coreinit, OSSwapAtomic64) {
-    std::lock_guard<std::mutex> lk(g_atomic64);
-    uint64_t old = ld64g(arg(c, 0));
-    st64g(arg(c, 0), arg64(c, 5));
-    ret64(c, old);
+    const uint64_t n = arg64(c, 5);
+    ret64(c, update64g(arg(c, 0), [n](uint64_t& v) { v = n; return true; }));
 }
 HLE(coreinit, OSAddAtomic64) {
-    std::lock_guard<std::mutex> lk(g_atomic64);
-    uint64_t old = ld64g(arg(c, 0));
-    st64g(arg(c, 0), old + arg64(c, 5));
-    ret64(c, old);
+    const uint64_t n = arg64(c, 5);
+    ret64(c, update64g(arg(c, 0), [n](uint64_t& v) { v += n; return true; }));
 }
 // (ptr, compare, new, u64* old) -> whether it was swapped
 HLE(coreinit, OSCompareAndSwapAtomicEx64) {
-    std::lock_guard<std::mutex> lk(g_atomic64);
-    uint32_t p = arg(c, 0);
-    uint64_t old = ld64g(p), expect = arg64(c, 5), desired = arg64(c, 7);
-    if (c->r[9]) st64g(c->r[9], old);
-    if (old == expect) st64g(p, desired);
+    const uint64_t expect = arg64(c, 5), desired = arg64(c, 7);
+    const uint64_t old = update64g(arg(c, 0), [&](uint64_t& v) { if (v != expect) return false; v = desired; return true; });
+    if (c->r[9]) { st32(c->r[9], uint32_t(old >> 32)); st32(c->r[9] + 4, uint32_t(old)); }
     ret(c, old == expect);
 }
 

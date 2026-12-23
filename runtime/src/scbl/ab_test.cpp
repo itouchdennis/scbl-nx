@@ -1,7 +1,8 @@
 // (scbl-nx) Compares settings at one spot of one run: SCBL_AB=<what>[+<what>...]:<seconds a phase>. It goes round, first
 // everything on, then each named thing off (or as before):
 //   lane    the extra lanes (threads.cpp, SCBL_LANE_THREADS), all of them
-//   anim    the second lane (AnimThread2)
+//   anim    the lanes of AnimThread2 and 3 (without its lane the third works only as often as in the game, anim_threads.cpp)
+//   third   the lane of AnimThread3 only (needs it in SCBL_LANE_THREADS)
 //   narrow  the first lane (Particles) kept off host core 1 (cores_switch.h)
 //   rays    the native Havok ray queries
 //   pad     the GamePad's UI left out (pad_ui.cpp)
@@ -20,8 +21,8 @@
 namespace ab {
 std::atomic<bool> g_native_rays{true}, g_skip_pad_ui{true};
 namespace {
-enum Phase { kAllOn, kNoLane, kNoAnim, kNarrow, kNoRays, kPadUi, kPhases };
-const char* const kNames[kPhases] = {"all on", "no lanes", "no anim lane", "lane on 2+3", "no native rays", "GamePad UI"};
+enum Phase { kAllOn, kNoLane, kNoAnim, kNoThird, kNarrow, kNoRays, kPadUi, kPhases };
+const char* const kNames[kPhases] = {"all on", "no lanes", "no anim lanes", "no 3rd anim", "lane on 2+3", "no native rays", "GamePad UI"};
 struct Sum {
     double ms = 0, worst = 0;
     int frames = 0;
@@ -29,7 +30,7 @@ struct Sum {
     void add(double v) { ms += v; frames++; if (v > worst) worst = v; }
 };
 void apply(int p) {
-    threads::set_lanes(p == kNoLane ? 0 : p == kNoAnim ? ~2u : ~0u, p != kNoLane && p != kNarrow);
+    threads::set_lanes(p == kNoLane ? 0 : p == kNoAnim ? ~6u : p == kNoThird ? ~4u : ~0u, p != kNoLane && p != kNarrow);
     g_native_rays.store(p != kNoRays, std::memory_order_relaxed);
     g_skip_pad_ui.store(p != kPadUi, std::memory_order_relaxed);
 }
@@ -45,10 +46,11 @@ void on_swap() {
         if (const char* p = strchr(e, ':'); p && atof(p + 1) >= 2) seconds = atof(p + 1);
         use[kNoLane] = strstr(e, "lane");
         use[kNoAnim] = strstr(e, "anim");
+        use[kNoThird] = strstr(e, "third");
         use[kNarrow] = strstr(e, "narrow");
         use[kNoRays] = strstr(e, "rays");
         use[kPadUi] = strstr(e, "pad");
-        const bool ok = use[kNoLane] || use[kNoAnim] || use[kNarrow] || use[kNoRays] || use[kPadUi];
+        const bool ok = use[kNoLane] || use[kNoAnim] || use[kNoThird] || use[kNarrow] || use[kNoRays] || use[kPadUi];
         LOG("[ab] test \"%s\", %.0f s a phase%s", e, seconds, ok ? "" : ": unknown, off");
         return ok;
     }();
