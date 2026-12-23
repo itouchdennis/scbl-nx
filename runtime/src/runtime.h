@@ -117,7 +117,7 @@ Cpu* current();          // Cpu of the calling host thread (null if not a guest 
 uint32_t current_thread();  // guest OSThread* of the calling thread
 int current_core();         // emulated core of the calling guest thread (-1: not a guest thread)
 bool on_lane();             // (scbl-nx) the calling thread is on the extra lane beside the emulated cores
-void set_lane(bool on);     // (scbl-nx) its threads run there (the start) or on their own cores
+void set_lane(bool on, bool wide);  // (scbl-nx) its threads run there or on their own cores; wide: on host core 1 too
 // Host-captured creation-declared guest stack bounds for this exact current
 // Cpu. Fails for restored threads lacking a creation receipt, invalid ranges,
 // and an outgoing 0x40-byte frame outside the range. Not allocation ownership.

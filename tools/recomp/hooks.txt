@@ -32,3 +32,9 @@
 02167444
 # (scbl-nx) UObject::ProcessAsyncCollectGarbage, the garbage collector's slice per frame (SCBL_GC_SLICE_US, SCBL_GC_LOG): runtime/src/scbl/gc.cpp
 021283DC
+# (scbl-nx) UI::Manager::RenderHandler and UI::Element::OnRender: the GamePad's UI is not drawn (SCBL_PAD_UI): runtime/src/scbl/pad_ui.cpp
+0273C58C
+0273C2E0
+# (scbl-nx) HAL_CAFE::LOCKEDCACHE::GetLC and GetLCOTHER: a buffer of each thread's own (SCBL_PRIVATE_LC): runtime/src/scbl/locked_cache.cpp
+020AF464
+020AF4C4

@@ -1,8 +1,13 @@
-// (scbl-nx) Compares settings at one spot of one run. SCBL_AB=lane:8 switches the extra lane (threads.cpp,
-// SCBL_LANE_THREADS) off and on every 8 s, SCBL_AB=rays:8 the native Havok ray queries, SCBL_AB=lane+rays:8 goes round:
-// all on, no lane, no native rays. The player stands still for a minute or two; the log then has the frame rate of each
-// phase. The first second after a switch does not count (frames made under both settings), nor does a frame over 200 ms
-// (a load, a pause).
+// (scbl-nx) Compares settings at one spot of one run: SCBL_AB=<what>[+<what>...]:<seconds a phase>. It goes round, first
+// everything on, then each named thing off (or as before):
+//   lane    the extra lane for Particles (threads.cpp, SCBL_LANE_THREADS)
+//   narrow  the lane kept off host core 1 (cores_switch.h)
+//   rays    the native Havok ray queries
+//   pad     the GamePad's UI left out (pad_ui.cpp)
+// The player stands still for a minute or two; the log then has the frame rate of each phase. The first second after a
+// switch does not count (frames made under both settings), nor does a frame over 200 ms (a load, a pause).
+// SCBL_AB_TRACE=1: every third round also writes who waits for whom (logs/events_<n>.txt, tools/scbl/evwait.py) for the
+// last second of each phase; the file is written while the next phase's first second does not count.
 #include "ab_test.h"
 
 #include <chrono>
@@ -12,10 +17,10 @@
 #include "runtime.h"
 
 namespace ab {
-std::atomic<bool> g_native_rays{true};
+std::atomic<bool> g_native_rays{true}, g_skip_pad_ui{true};
 namespace {
-enum Phase { kAllOn, kNoLane, kNoRays, kPhases };
-const char* const kNames[kPhases] = {"all on", "no lane", "no native rays"};
+enum Phase { kAllOn, kNoLane, kNarrow, kNoRays, kPadUi, kPhases };
+const char* const kNames[kPhases] = {"all on", "no lane", "lane on 2+3", "no native rays", "GamePad UI"};
 struct Sum {
     double ms = 0, worst = 0;
     int frames = 0;
@@ -23,22 +28,25 @@ struct Sum {
     void add(double v) { ms += v; frames++; if (v > worst) worst = v; }
 };
 void apply(int p) {
-    threads::set_lane(p != kNoLane);
+    threads::set_lane(p != kNoLane, p != kNoLane && p != kNarrow);
     g_native_rays.store(p != kNoRays, std::memory_order_relaxed);
+    g_skip_pad_ui.store(p != kPadUi, std::memory_order_relaxed);
 }
 }  // namespace
 
 void on_swap() {
     using clock = std::chrono::steady_clock;
     static double seconds = 8;
-    static bool use[kPhases] = {true, false, false};
+    static bool use[kPhases] = {true, false, false, false, false};
     static const bool active = [] {
         const char* e = getenv("SCBL_AB");
         if (!e || !*e || *e == '0') return false;
         if (const char* p = strchr(e, ':'); p && atof(p + 1) >= 2) seconds = atof(p + 1);
         use[kNoLane] = strstr(e, "lane");
+        use[kNarrow] = strstr(e, "narrow");
         use[kNoRays] = strstr(e, "rays");
-        const bool ok = use[kNoLane] || use[kNoRays];
+        use[kPadUi] = strstr(e, "pad");
+        const bool ok = use[kNoLane] || use[kNarrow] || use[kNoRays] || use[kPadUi];
         LOG("[ab] test \"%s\", %.0f s a phase%s", e, seconds, ok ? "" : ": unknown, off");
         return ok;
     }();
@@ -51,11 +59,21 @@ void on_swap() {
     last = now;
     const double at = std::chrono::duration<double>(now - start).count();
     if (at > 1 && ms < 200) phase.add(ms);
+    static const bool trace = getenv("SCBL_AB_TRACE") && *getenv("SCBL_AB_TRACE") == '1';
+    static int round = 0;
+    static bool traced = false;
+    if (trace && !traced && round % 3 == 2 && at > seconds - 1.1) {
+        traced = true;
+        LOG("[ab] trace: %s", kNames[which]);
+        threads::evtrace_start(1.0);
+    }
     if (at < seconds) return;
+    traced = false;
     LOG("[ab] %-14s %.2f fps (%d frames, worst %.0f ms)", kNames[which], phase.fps(), phase.frames, phase.worst);
     phase = {};
     do which = (which + 1) % kPhases;
     while (!use[which]);
+    if (which == kAllOn) round++;
     apply(which);
     start = now;
 }

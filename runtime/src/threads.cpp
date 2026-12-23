@@ -185,7 +185,14 @@ Cpu* current() { return t_cpu; }
 uint32_t current_thread() { return t_self ? t_self->guest : 0; }
 int current_core() { return t_self ? int(t_self->core) : -1; }
 bool on_lane() { return t_self && t_self->lane >= 0; }
-void set_lane(bool on) { g_lane_on.store(on, std::memory_order_relaxed); }
+void set_lane(bool on, bool wide) {
+    g_lane_on.store(on, std::memory_order_relaxed);
+#ifdef __SWITCH__
+    cores::lane_wide().store(wide, std::memory_order_relaxed);
+#else
+    (void)wide;
+#endif
+}
 bool current_stack_bounds(const Cpu* c, uint32_t& bottom, uint32_t& top) {
     bottom=top=0;
     HostThread* const t=t_self;
@@ -1358,11 +1365,17 @@ static int forced_prio(const std::string& name) {
 // (scbl-nx) threads on the extra lane (kLane) by name: Particles shares core 1 with the main thread, so one of them
 // always waits for the other, and core 1 is ~95% busy in heavy scenes (console, 2026-12-23). On a lane of its own it
 // runs beside the main thread; moved to another emulated core it waited for that core's threads instead.
+// Console, A/B in play (2026-12-23, seven rounds below 30 fps): about 27 fps with the lane, 25 without.
 // SCBL_LANE_THREADS="name,name" (0: none)
 static bool lane_thread(const std::string& name) {
     static const std::string list = [] {
         const char* e = getenv("SCBL_LANE_THREADS");
-        const std::string spec = e ? e : "0";
+#ifdef __SWITCH__
+        const char* const def = cores::allowed() ? "Blacklist::Particles" : "0";  // (needs the fourth core's room)
+#else
+        const char* const def = "Blacklist::Particles";
+#endif
+        const std::string spec = e ? e : def;
         return spec == "0" ? std::string() : "," + spec + ",";
     }();
     return !list.empty() && list.find("," + name + ",") != std::string::npos;

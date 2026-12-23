@@ -40,22 +40,41 @@ inline std::atomic<bool>& guest_wanted() {
     }()};
     return w;
 }
+// (scbl-nx) the extra lane's thread may use core 1 too (place_guest_thread); scbl/ab_test.cpp switches it
+inline std::atomic<bool>& lane_wide() {
+    static std::atomic<bool> w{true};
+    return w;
+}
 // a guest thread of emulated core `core` that just took it: its host cores follow guest_wanted() (the thread's own
 // setting is changed, so a switch at run time reaches every thread the next time it runs)
 inline void place_guest_thread(uint32_t core) {
     thread_local int applied = -1;
-    // (scbl-nx) the extra lane beside the emulated cores (threads.cpp kLane): host core 3 first, SCBL_LANE_MASK the cores
-    // it may use (bits, default 0xC: 2 and 3); without the fourth core 0 and 2
+    // (scbl-nx) the extra lane beside the emulated cores (threads.cpp kLane): host cores 1, 2 and 3 (SCBL_LANE_MASK, bits).
+    // On 2 and 3 alone Particles held its lane 75% of the time but ran 37% (console, 2026-12-23): the render thread, the
+    // audio and the host services there go before it, while core 1 was idle for a third of the time, with the main thread
+    // waiting for Particles. So it may take core 1 whenever emulated core 1's threads do not run, and these get a host
+    // priority one step above it, so that they never wait for it. Without the fourth core: 0 and 2.
     if (core == 3) {
-        if (applied == 100) return;
-        applied = 100;
-        static const u32 mask = [] {
+        const int want = lane_wide().load(std::memory_order_relaxed) ? 101 : 100;
+        if (applied == want) return;
+        applied = want;
+        static const u32 wide = [] {
             const char* e = getenv("SCBL_LANE_MASK");
-            const u32 m = e && *e ? u32(strtoul(e, nullptr, 0)) & 0xF : 0xCu;
-            return allowed() && m ? m : 0x5u;
+            const u32 m = e && *e ? u32(strtoul(e, nullptr, 0)) & 0xF : 0;
+            return m ? m : 0xEu;
         }();
+        const u32 mask = !allowed() ? 0x5u : want == 101 ? wide : 0xCu;
         svcSetThreadCoreMask(threadGetCurHandle(), (mask & 8) ? 3 : s32(__builtin_ctz(mask)), mask);
         return;
+    }
+    if (core % 3 == 1) {
+        thread_local s32 prio = 0;  // the thread's host priority; 0: not read yet
+        if (!prio && R_FAILED(svcGetThreadPriority(&prio, threadGetCurHandle()))) prio = 0x3B;
+        const s32 want = allowed() && lane_wide().load(std::memory_order_relaxed) ? 0x3A : 0x3B;
+        if ((prio == 0x3A || prio == 0x3B) && prio != want) {
+            svcSetThreadPriority(threadGetCurHandle(), u32(want));
+            prio = want;
+        }
     }
     // (scbl-nx) emulated core 1 (the main thread's): its threads keep host_switch.h's start placement (core 1 first,
     // any of 0-2), also a thread moved there from another core, which kept that core's mask before: AnimThread1

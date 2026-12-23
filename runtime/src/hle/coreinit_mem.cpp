@@ -7,6 +7,7 @@
 #include "../runtime.h"
 void scbl_note_host_write(const char* what, uint32_t dst, uint32_t n, uint32_t lr);  // scbl/heap_check.cpp
 #include "../write_watch.h"
+#include "../scbl/locked_cache.h"
 
 namespace {
 
@@ -375,8 +376,8 @@ HLE(coreinit, LCDealloc) {
     l.blocks.erase(arg(c, 0) - l.base);
 }
 HLE(coreinit, LCEnableDMA) { ret(c, 1); }
-HLE(coreinit, LCLoadDMABlocks) { if (!arg(c, 0)) { static int n; if (n++ < 5) LOG("[lc] LCLoadDMABlocks to 0 (lr %08X core %u)", c->lr, (unsigned)threads::current_core()); return; } scbl_note_host_write("LCLoadDMABlocks", arg(c, 0), lc_blocks(arg(c, 2)) * 32, c->lr); memmove(mem::ptr(arg(c, 0)), mem::ptr(arg(c, 1)), lc_blocks(arg(c, 2)) * 32); }
-HLE(coreinit, LCStoreDMABlocks) { scbl_note_host_write("LCStoreDMABlocks", arg(c, 0), lc_blocks(arg(c, 2)) * 32, c->lr); memmove(mem::ptr(arg(c, 0)), mem::ptr(arg(c, 1)), lc_blocks(arg(c, 2)) * 32); }
+HLE(coreinit, LCLoadDMABlocks) { if (!arg(c, 0)) { static int n; if (n++ < 5) LOG("[lc] LCLoadDMABlocks to 0 (lr %08X core %u)", c->lr, (unsigned)threads::current_core()); return; } if (lcache::g_check) lcache::note_load(arg(c, 0), lc_blocks(arg(c, 2)) * 32); scbl_note_host_write("LCLoadDMABlocks", arg(c, 0), lc_blocks(arg(c, 2)) * 32, c->lr); memmove(mem::ptr(arg(c, 0)), mem::ptr(arg(c, 1)), lc_blocks(arg(c, 2)) * 32); }
+HLE(coreinit, LCStoreDMABlocks) { if (lcache::g_check) lcache::note_store(arg(c, 1), c->lr); scbl_note_host_write("LCStoreDMABlocks", arg(c, 0), lc_blocks(arg(c, 2)) * 32, c->lr); memmove(mem::ptr(arg(c, 0)), mem::ptr(arg(c, 1)), lc_blocks(arg(c, 2)) * 32); }
 HLE(coreinit, LCWaitDMAQueue) {}
 
 // ---------------------------------------------------------------- save states: heap bookkeeping

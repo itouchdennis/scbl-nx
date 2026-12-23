@@ -2,10 +2,11 @@
 // others in slices, one per frame, each as long as the frame has time left.
 //
 // One log line per collection (SCBL_GC_LOG=0: none), for the crash on a freed object at a change of level parts (console,
-// lr 02128AE0): its cause is open. SCBL_GC_MARK_AT_ONCE=1 finishes marking in the frame it starts in, so that no reference
-// stored meanwhile can be missed. That this is the cause is not shown: with SCBL_GC_SLICE_US=1 (slices of 1 us, a collection
-// then takes hundreds of frames) Linux crashed on a freed object once, and not again in repeated tries. It also costs one
-// long frame (43 ms on a PC), so it is off.
+// lr 02128AE0): marking reached an object that was already freed (its first word a free-list link, 2026-12-23), so a live
+// object still pointed to it. The likely cause: the game runs between the slices, and a reference it stores into an object
+// that marking has already visited is missed; the console's collections take 11-48 frames, a PC's 6-9. Marking is now
+// finished in the frame it starts in, one long frame per collection. Not proven: Linux crashed that way only once, with
+// slices of 1 us (SCBL_GC_SLICE_US=1). SCBL_GC_MARK_AT_ONCE=0: in slices, as the game does.
 #include <chrono>
 #include <cstdlib>
 
@@ -32,7 +33,7 @@ double ms_since(std::chrono::steady_clock::time_point t) {
 
 extern "C" void hook_021283DC(Cpu* c) {
     static const char* const slice = getenv("SCBL_GC_SLICE_US");
-    static const bool at_once = getenv("SCBL_GC_MARK_AT_ONCE") && *getenv("SCBL_GC_MARK_AT_ONCE") == '1';
+    static const bool at_once = !getenv("SCBL_GC_MARK_AT_ONCE") || *getenv("SCBL_GC_MARK_AT_ONCE") != '0';
     static const bool log = !getenv("SCBL_GC_LOG") || *getenv("SCBL_GC_LOG") != '0';
     static uint32_t slices = 0;  // (only the game's main thread collects)
     static double total = 0, longest = 0, mark = 0;
