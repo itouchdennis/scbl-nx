@@ -61,6 +61,7 @@ namespace gx2 { extern bool g_flush_forced; }  // (gx2_core.cpp)
 #include "present_vsh_dksh.h"
 #include "text_fsh_dksh.h"
 #include "text_vsh_dksh.h"
+#include "platform/cores_switch.h"  // (scbl-nx) the fourth core's load
 
 namespace gfxdk {
 Renderer R;
@@ -996,10 +997,10 @@ uint64_t thread_ticks() {
 struct CoreIdle {
     std::atomic<uint64_t> idle{0}, at{0};  // the core's idle ticks, and when they were read (system ticks)
 };
-CoreIdle g_coreIdle[3];
+CoreIdle g_coreIdle[4];
 void core_sampler_start() {
-    static Thread threads[3];
-    for (int core = 0; core < 3; core++) {
+    static Thread threads[4];
+    for (int core = 0; core < (cores::allowed() ? 4 : 3); core++) {
         const Result rc = threadCreate(
             &threads[core],
             [](void* arg) {
@@ -1025,9 +1026,9 @@ std::string core_report() {
         core_sampler_start();
         return "";
     }
-    static uint64_t lastIdle[3], lastAt[3];
+    static uint64_t lastIdle[4], lastAt[4];
     std::string out;
-    for (int core = 0; core < 3; core++) {
+    for (int core = 0; core < (cores::allowed() ? 4 : 3); core++) {
         const uint64_t at = g_coreIdle[core].at.load(std::memory_order_acquire);
         const uint64_t idle = g_coreIdle[core].idle.load(std::memory_order_relaxed);
         char item[48];

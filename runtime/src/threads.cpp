@@ -114,6 +114,7 @@ struct HostThread {
     uint32_t exit_value = 0;
     uint32_t entry = 0, argc = 0, argv = 0;
     uint32_t core = 1;  // emulated core this thread is bound to (for OSGetCoreId)
+    int lane = -1;  // (scbl-nx) SCBL_LANE_THREADS: scheduled on the extra lane (kLane) instead of `core`
     int moved_core = -1;  // (scbl-nx) SCBL_THREAD_CORES: the core this thread keeps whatever affinity the game sets
     int forced_prio = -1000;  // (scbl-nx) SCBL_THREAD_PRIO: the priority this thread keeps whatever the game sets
 #ifdef _WIN32
@@ -174,6 +175,7 @@ static std::vector<pthread_t> g_reap;
 #endif
 static std::unordered_map<uint32_t, HostThread*> g_threads;  // by guest OSThread*
 static thread_local HostThread* t_self = nullptr;
+static std::atomic<bool> g_lane_on{true};  // (scbl-nx) scbl/ab_test.cpp switches it while the game runs
 static thread_local Cpu* t_cpu = nullptr;
 static uint32_t g_sda_base, g_sda2_base;
 static uint16_t g_next_id = 1;
@@ -182,6 +184,8 @@ namespace threads {
 Cpu* current() { return t_cpu; }
 uint32_t current_thread() { return t_self ? t_self->guest : 0; }
 int current_core() { return t_self ? int(t_self->core) : -1; }
+bool on_lane() { return t_self && t_self->lane >= 0; }
+void set_lane(bool on) { g_lane_on.store(on, std::memory_order_relaxed); }
 bool current_stack_bounds(const Cpu* c, uint32_t& bottom, uint32_t& top) {
     bottom=top=0;
     HostThread* const t=t_self;
@@ -210,7 +214,13 @@ struct CoreSched {
     HostThread* owner = nullptr;
     std::deque<HostThread*> ready;  // FIFO among equal priorities
 };
-static CoreSched g_sched[3];
+// (scbl-nx) a fourth lane beside the three emulated cores: a thread on it runs at the same time as its core's other
+// threads, while the game still sees its own core number (OSGetCoreId, rendezvous). See lane_thread().
+static constexpr uint32_t kLane = 3, kScheds = 4;
+static CoreSched g_sched[kScheds];
+static inline uint32_t sched_index(const HostThread* t) {
+    return t->lane >= 0 && g_lane_on.load(std::memory_order_relaxed) ? kLane : t->core;
+}
 // (scbl-nx) a core's mutex is held only for a few lines; when another thread holds it, the Switch's mutex goes to the
 // kernel at once (svcArbitrateLock) and the caller sleeps until it is woken: ~4% of the main thread's time in a fight
 // went there in core_acquire (2026-11-30). A short spin on try_lock first takes it as soon as the holder lets go.
@@ -256,7 +266,7 @@ static void core_acquire(HostThread* t) {
         });
         tick_started.store(true, std::memory_order_release);
     }
-    uint32_t core = t->core;
+    const uint32_t core = sched_index(t);
     CoreSched& k = g_sched[core];
     lock_spin(k.m);
     std::unique_lock<std::mutex> lk(k.m, std::adopt_lock);
@@ -286,7 +296,7 @@ static void core_acquire(HostThread* t) {
     auto now = std::chrono::steady_clock::now();
     t->wait_ns += (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(now - start).count();
     t->acquired = now;
-    t->cpu.core = core;
+    t->cpu.core = t->core;  // (what the game sees, also on the extra lane)
     HostThread* next = best_ready(k);
     t->cpu.preempt = next && next->prio < t->prio;
 #ifdef __SWITCH__
@@ -440,7 +450,7 @@ static void sched_tick_thread() {
         // A contender arriving after this check is examined on the next tick,
         // just as one arriving after its core was scanned in the original loop.
         if (!g_tick.has_ready_contender()) continue;
-        for (int core = 0; core < 3; core++) {
+        for (uint32_t core = 0; core < kScheds; core++) {
             CoreSched& k = g_sched[core];
             std::lock_guard<std::mutex> lk(k.m);
             if (k.owner && !k.ready.empty() && should_yield(k, k.owner)) k.owner->cpu.preempt = 1;
@@ -503,7 +513,7 @@ void report_sched() {
             snprintf(a, sizeof a, "%08X", g);
             name = a;
         }
-        snprintf(buf, sizeof buf, " [%s c%u p%d run %.0f%% cpu %.0f%% wait %.0f%%]", name.c_str(), t->core,
+        snprintf(buf, sizeof buf, " [%s c%u p%d run %.0f%% cpu %.0f%% wait %.0f%%]", name.c_str(), sched_index(t),
                  t->prio, 100.0 * h / span, cpu, 100.0 * w / span);
         out += buf;
     }
@@ -545,7 +555,7 @@ void dump_state() {
         }
         LOG("%s", buf);
     }
-    for (int core = 0; core < 3; core++) {
+    for (int core = 0; core < int(kScheds); core++) {
         CoreSched& k = g_sched[core];
         std::unique_lock<std::mutex> kl(k.m, std::defer_lock);
         bool locked = kl.try_lock();
@@ -1114,6 +1124,7 @@ static HostThread* create_thread(uint32_t t, uint32_t entry, uint32_t argc, uint
     init_cpu(ht->cpu, stack_top);
     ht->cpu.thread = ht;
     ht->core = core_from_affinity(attr, t_self ? t_self->core : 1);
+    ht->lane = -1;
     ht->moved_core = -1;
     ht->forced_prio = -1000;
     ht->cpu.core = ht->core;
@@ -1344,6 +1355,18 @@ static int forced_prio(const std::string& name) {
         if (n == name) return prio;
     return -1000;
 }
+// (scbl-nx) threads on the extra lane (kLane) by name: Particles shares core 1 with the main thread, so one of them
+// always waits for the other, and core 1 is ~95% busy in heavy scenes (console, 2026-12-23). On a lane of its own it
+// runs beside the main thread; moved to another emulated core it waited for that core's threads instead.
+// SCBL_LANE_THREADS="name,name" (0: none)
+static bool lane_thread(const std::string& name) {
+    static const std::string list = [] {
+        const char* e = getenv("SCBL_LANE_THREADS");
+        const std::string spec = e ? e : "0";
+        return spec == "0" ? std::string() : "," + spec + ",";
+    }();
+    return !list.empty() && list.find("," + name + ",") != std::string::npos;
+}
 HLE(coreinit, OSSetThreadName) {
     st32(arg(c, 0) + osthread::kName, arg(c, 1));
     const std::string name = arg(c, 1) ? mem::read_cstr(arg(c, 1)) : std::string();
@@ -1352,6 +1375,12 @@ HLE(coreinit, OSSetThreadName) {
             LOG("[thread] \"%s\" priority %d -> %d (SCBL_THREAD_PRIO)", name.c_str(), ht->prio, prio);
             ht->forced_prio = prio;
             ht->prio = prio;  // (applies at its next schedule)
+        }
+    }
+    if (!name.empty() && lane_thread(name)) {
+        if (HostThread* ht = host_thread(arg(c, 0)); ht && ht->lane < 0) {
+            LOG("[thread] \"%s\" on the extra lane beside core %u (SCBL_LANE_THREADS)", name.c_str(), ht->core);
+            ht->lane = int(kLane);  // (applies at its next schedule)
         }
     }
     const int core = name.empty() ? -1 : moved_core(name);
@@ -2197,7 +2226,7 @@ bool quiesce(int timeout_ms, std::string& busy, int entry_mode, int entry_after_
     for (;;) {
         if (entry_mode && std::chrono::steady_clock::now() - start >= std::chrono::milliseconds(entry_after_ms)) {
             g_entry_parks = entry_mode;
-            for (int k = 0; k < 3; k++) {  // running threads look at their next function entry
+            for (uint32_t k = 0; k < kScheds; k++) {  // running threads look at their next function entry
                 std::lock_guard<std::mutex> lk(g_sched[k].m);
                 if (g_sched[k].owner) g_sched[k].owner->cpu.preempt = 1;
             }

@@ -8,6 +8,7 @@
 #include "../mods/fast_forward.h"
 #include "../mods/mod_actor_shadow_proof.h"
 #include "../platform/host.h"
+#include "../scbl/ab_test.h"
 #ifdef __APPLE__
 #include <pthread/qos.h>
 #endif
@@ -779,7 +780,7 @@ static void enqueue(Op op, const uint32* payload, uint32 n) {
     start_render_thread();
     Staging& s = stage();
     if (s.eligible < 0) {
-        s.eligible = staging_on() && threads::current_core() == 1;
+        s.eligible = staging_on() && threads::current_core() == 1 && !threads::on_lane();  // (a lane runs beside core 1)
         if (s.eligible) s.words.reserve(kStageWords + 1024);
     }
     if (s.eligible) {
@@ -1953,6 +1954,7 @@ HLE(gx2, GX2SwapScanBuffers) {
     // them, as on the Wii U (gfx/depth_peek.h)
     gfx::depth_peek::wait_answered();
     dtrace::on_swap(g_swap_count, steps);
+    ab::on_swap();  // (scbl-nx) SCBL_AB
     // debug: WWHD_LOG_SLOW_SWAP=ms logs swaps that came more than ms after the previous one
     static const double slow_ms = getenv("WWHD_LOG_SLOW_SWAP") ? atof(getenv("WWHD_LOG_SLOW_SWAP")) : 0;
     if (slow_ms > 0) {

@@ -44,6 +44,19 @@ inline std::atomic<bool>& guest_wanted() {
 // setting is changed, so a switch at run time reaches every thread the next time it runs)
 inline void place_guest_thread(uint32_t core) {
     thread_local int applied = -1;
+    // (scbl-nx) the extra lane beside the emulated cores (threads.cpp kLane): host core 3 first, SCBL_LANE_MASK the cores
+    // it may use (bits, default 0xC: 2 and 3); without the fourth core 0 and 2
+    if (core == 3) {
+        if (applied == 100) return;
+        applied = 100;
+        static const u32 mask = [] {
+            const char* e = getenv("SCBL_LANE_MASK");
+            const u32 m = e && *e ? u32(strtoul(e, nullptr, 0)) & 0xF : 0xCu;
+            return allowed() && m ? m : 0x5u;
+        }();
+        svcSetThreadCoreMask(threadGetCurHandle(), (mask & 8) ? 3 : s32(__builtin_ctz(mask)), mask);
+        return;
+    }
     // (scbl-nx) emulated core 1 (the main thread's): its threads keep host_switch.h's start placement (core 1 first,
     // any of 0-2), also a thread moved there from another core, which kept that core's mask before: AnimThread1
     // (SCBL_THREAD_CORES) ran on host cores 0 and 3 while holding core 1, against the game's rendering thread on host

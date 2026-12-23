@@ -11,6 +11,7 @@
 #include <cstring>
 #include <vector>
 
+#include "ab_test.h"
 #include "runtime.h"
 
 extern "C" void f_041BEDAC_orig(Cpu* c);
@@ -25,7 +26,7 @@ int mode() {
         if (*e == 'c') return 2;
         return 1;
     }();
-    return v;
+    return ab::g_native_rays.load(std::memory_order_relaxed) ? v : 0;
 }
 
 constexpr uint32_t kInitFlag = 0x1241B8DC;   // the once-only initialisation's flag (f_05014554 when zero)

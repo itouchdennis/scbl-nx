@@ -5,6 +5,7 @@
 #include <cstdlib>
 
 #include "runtime.h"
+#include "ab_test.h"
 #include "cheats.h"
 #include "havok_rays.h"
 
@@ -18,7 +19,7 @@ bool enabled() {
         const char* e = getenv("SCBL_NATIVE_MOPP");
         return !e || *e != '0';
     }();
-    return v;
+    return v && ab::g_native_rays.load(std::memory_order_relaxed);
 }
 
 constexpr uint32_t kRayInitFlag = 0x1241B8D4;  // the long ray's once-only initialisation (f_05014554 when zero)
