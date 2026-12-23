@@ -5,6 +5,9 @@
 // While the game's function runs, the hook on ListBox::EndUpdate (02761FB4) adds the port's rows after the game's;
 // after it, the port gives them their values the way the game does. A change (left / right: the cycler's
 // IncrementSelection 02789464 / DecrementSelection 027893C8) is applied at once and written to env.txt.
+// With SCBL_CHEATS=1 the settings page gets a row "CHEATS", which opens the game's Extras page (SetupScreenExtras 028C95EC;
+// the game itself offers it only on the plane). That page gets the cheats' rows the same way (cheats.cpp); in a mission they
+// are its only ones. They are not written to env.txt.
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -12,9 +15,11 @@
 #include <string>
 #include <vector>
 
+#include "cheats.h"
 #include "runtime.h"
 
 extern "C" void f_028C8A9C_orig(Cpu* c);  // UI::ScenePause::SetupScreenVideoAndUI(int)
+extern "C" void f_028C95EC_orig(Cpu* c);  // UI::ScenePause::SetupScreenExtras(int)
 extern "C" void f_02761FB4_orig(Cpu* c);  // UI::ListBox::EndUpdate()
 extern "C" void f_02789464_orig(Cpu* c);  // UI::ListItemMenuCycler::IncrementSelection()
 extern "C" void f_027893C8_orig(Cpu* c);  // UI::ListItemMenuCycler::DecrementSelection()
@@ -43,6 +48,9 @@ constexpr uint32_t kCyclerAdd = 0x028C5180;    // TArray<UI::MenuCyclerData>::Ad
 constexpr uint32_t kTStringCtor = 0x02847794;  // TString<wchar>::TString(const wchar*)
 constexpr uint32_t kTStringDtor = 0x02845C60;  // TString<wchar>::~TString()
 constexpr uint32_t kCyclerStyle = 0x10;        // the game's cycler rows
+constexpr uint32_t kButtonStyle = 0x0D;        // and its buttons (user data: the address of the option's number)
+constexpr uint32_t kClearItems = 0x027604C4;   // UI::ListBox::ClearItems()
+constexpr uint32_t kGetGameMode = 0x027AF690;  // UI::GetGameMode()
 constexpr uint32_t kValues = 0x22C, kSelection = 0x24C;  // in a UI::ListItemMenuCycler
 
 bool german() {
@@ -103,6 +111,23 @@ std::vector<Setting>& settings() {
     return s;
 }
 
+// the cheats' rows, in the order of cheats::Cheat
+std::vector<Setting>& cheat_rows() {
+    static std::vector<Setting> s = [] {
+        const std::vector<std::pair<const char*, const char*>> offOn{{"AUS", "OFF"}, {"AN", "ON"}};
+        std::vector<Setting> v;
+        v.push_back({nullptr, "CHEAT: UNVERWUNDBAR", "CHEAT: INVINCIBLE", offOn, {}});
+        v.push_back({nullptr, "CHEAT: UNSICHTBAR", "CHEAT: INVISIBLE", offOn, {}});
+        v.push_back({nullptr, "CHEAT: MUNITION", "CHEAT: AMMO",
+                     {{"NORMAL", "NORMAL"}, {"UNENDLICH", "UNLIMITED"}, {"OHNE NACHLADEN", "NO RELOADING"}}, {}});
+        v.push_back({nullptr, "CHEAT: GADGETS IMMER VOLL", "CHEAT: GADGETS ALWAYS FULL", offOn, {}});
+        v.push_back({nullptr, "CHEAT: AUSFÜHREN IMMER BEREIT", "CHEAT: EXECUTE ALWAYS READY", offOn, {}});
+        v.push_back({nullptr, "CHEAT: GELD +100.000", "CHEAT: MONEY +100,000", {{"NEIN", "NO"}, {"JA", "YES"}}, {}});
+        return v;
+    }();
+    return s;
+}
+
 // a guest wide string (UTF-16, big-endian), made once per text
 uint32_t wide(const char* utf8) {
     static std::vector<std::pair<std::string, uint32_t>> made;
@@ -150,14 +175,30 @@ void save_env() {
 #endif
 }
 
-thread_local int t_building = 0;      // SetupScreenVideoAndUI runs
-thread_local uint32_t t_listBox = 0;  // its list box
-// each port row's user data: a small guest block of its own (AddItem's void*), by which GetListItemWithData finds the
-// row again. (AddItem returns a counter of the list, not the row's index: after other screens had been opened the
-// rows' values went to the rows two further down, 2026-12-01)
-uint32_t g_rowTags[8] = {};
-int g_rowsAdded = 0;
-std::atomic<uint32_t> g_cyclers[8];   // their cyclers (0: none), for the selection hooks
+// one of the game's pages with rows of the port
+struct Page {
+    std::vector<Setting>& (*rows)();
+    void (*changed)(Cpu* c, size_t row);
+    // each row's user data: a small guest block of its own (AddItem's void*), by which GetListItemWithData finds the
+    // row again. (AddItem returns a counter of the list, not the row's index: after other screens had been opened the
+    // rows' values went to the rows two further down, 2026-12-01.) Pressing A on a row makes the game read it as one of
+    // its menu's options (PerformPauseOption, 0 to 0x24): it holds a number that is none.
+    uint32_t tags[8] = {};
+    uint32_t box = 0;       // the list box, while the page is built and after
+    std::atomic<uint32_t> cyclers[8] = {};  // (0: none), for the selection hooks
+};
+constexpr uint32_t kNoOption = 0x7FFFFFFF;
+constexpr uint32_t kExtrasOption = 0x1A;             // PerformPauseOption: PushScreen(Extras)
+constexpr uint32_t kSettingsEndUpdate = 0x028C706C;  // where SetupScreenSettings (028C6CB0) calls ListBox::EndUpdate
+constexpr uint32_t kHub = 1;                         // the game mode on the plane (UI::IsHUBGameMode)
+
+void setting_changed(Cpu* c, size_t row);
+void cheat_changed(Cpu* c, size_t row) { cheats::set_level(c, int(row), cheat_rows()[row].current); }
+
+Page g_settingsPage{settings, setting_changed};
+Page g_cheatsPage{cheat_rows, cheat_changed};
+thread_local Page* t_building = nullptr;  // the page whose SetupScreen function runs
+thread_local bool t_added = false;        // its rows are in the list
 
 uint32_t vcall(Cpu* c, uint32_t obj, uint32_t slot, std::initializer_list<uint32_t> args) {
     const uint32_t fn = ld32(ld32(obj + 0x208) + slot);
@@ -170,42 +211,56 @@ uint32_t vcall(Cpu* c, uint32_t obj, uint32_t slot, std::initializer_list<uint32
     }
 }
 
-void after_change(uint32_t cycler) {
-    for (size_t i = 0; i < settings().size() && i < 8; i++)
-        if (g_cyclers[i].load() == cycler && cycler) {
-            Setting& st = settings()[i];
-            const int sel = int(ld32(cycler + kSelection));
-            if (sel < 0 || sel >= int(st.values.size()) || sel == st.current) return;
-            st.current = sel;
-            LOG("[settings] %s = %s (pause menu)", st.key, st.envValues[size_t(sel)]);
-            setenv(st.key, st.envValues[size_t(sel)], 1);
-            if (st.key2) setenv(st.key2, st.env2Values[size_t(sel)], 1);
-            if (st.apply) st.apply(sel);
-            save_env();
+void setting_changed(Cpu* c, size_t row) {
+    (void)c;
+    Setting& st = settings()[row];
+    const size_t sel = size_t(st.current);
+    LOG("[settings] %s = %s (pause menu)", st.key, st.envValues[sel]);
+    setenv(st.key, st.envValues[sel], 1);
+    if (st.key2) setenv(st.key2, st.env2Values[sel], 1);
+    if (st.apply) st.apply(int(sel));
+    save_env();
+}
+
+void after_change(Cpu* c, uint32_t cycler) {
+    if (!cycler) return;
+    for (Page* page : {&g_settingsPage, &g_cheatsPage})
+        for (size_t i = 0; i < page->rows().size(); i++) {
+            if (page->cyclers[i].load() != cycler) continue;
+            const Cpu saved = *c;
+            // still that row? (the list may have been filled anew, and the cycler's memory be another one's)
+            const uint32_t item = guest_call(c, kGetListItemWithData, {page->box, page->tags[i]});
+            if (item && vcall(c, item, 0x28C, {}) == cycler) {
+                Setting& st = page->rows()[i];
+                const int sel = int(ld32(cycler + kSelection));
+                if (sel >= 0 && sel < int(st.values.size()) && sel != st.current) {
+                    st.current = sel;
+                    page->changed(c, i);
+                }
+            }
+            const uint8_t preempt = c->preempt;
+            *c = saved;
+            c->preempt = preempt;
             return;
         }
 }
 
-}  // namespace
-
-// UI::ScenePause::SetupScreenVideoAndUI(int): the game's rows, then the port's
-extern "C" void hook_028C8A9C(Cpu* c) {
-    const uint32_t self = c->r[3], param = c->r[4];
-    for (auto& g : g_cyclers) g.store(0);
-    g_rowsAdded = 0;
-    t_listBox = 0;
-    t_building++;
-    f_028C8A9C_orig(c);
-    t_building--;
-    const uint32_t box = t_listBox;
-    t_listBox = 0;
-    if (!box || g_rowsAdded != int(settings().size())) return;
+// runs the game's function that builds the page, then gives the port's rows (added in ListBox::EndUpdate) their values
+void build_page(Cpu* c, Page& page, void (*orig)(Cpu*)) {
+    for (Page* p : {&g_settingsPage, &g_cheatsPage})
+        for (auto& g : p->cyclers) g.store(0);
+    t_building = &page;
+    t_added = false;
+    orig(c);
+    t_building = nullptr;
+    if (!t_added) return;
     const bool de = german();
     const uint32_t tmp = mem_default_alloc(32, 8);  // one MenuCyclerData at a time (TString + value), 16 bytes
     if (!tmp) return;
-    for (size_t i = 0; i < settings().size() && i < 8; i++) {
-        Setting& st = settings()[i];
-        const uint32_t item = guest_call(c, kGetListItemWithData, {box, g_rowTags[i]});
+    std::vector<Setting>& rows = page.rows();
+    for (size_t i = 0; i < rows.size(); i++) {
+        Setting& st = rows[i];
+        const uint32_t item = guest_call(c, kGetListItemWithData, {page.box, page.tags[i]});
         if (!item) continue;
         const uint32_t cycler = vcall(c, item, 0x28C, {});  // (as the game: the row's cycler)
         if (!cycler) continue;
@@ -218,27 +273,49 @@ extern "C" void hook_028C8A9C(Cpu* c) {
             guest_call(c, kTStringDtor, {tmp, 2});
         }
         vcall(c, cycler, 0x294, {uint32_t(st.current)});  // the selection (the game's call)
-        g_cyclers[i].store(cycler);
+        page.cyclers[i].store(cycler);
     }
-    (void)self;
-    (void)param;
-    LOG("[settings] %zu rows added to the pause menu's Video and UI screen", settings().size());
+    LOG("[settings] %zu rows added to the pause menu's %s page", rows.size(), &page == &g_cheatsPage ? "Extras" : "Video and UI");
 }
 
-// UI::ListBox::EndUpdate(): while the Video and UI screen is built, the port's rows go in first
+}  // namespace
+
+// UI::ScenePause::SetupScreenVideoAndUI(int): the game's rows, then the port's
+extern "C" void hook_028C8A9C(Cpu* c) { build_page(c, g_settingsPage, f_028C8A9C_orig); }
+
+// UI::ScenePause::SetupScreenExtras(int): with SCBL_CHEATS=1 the cheats after the game's rows
+extern "C" void hook_028C95EC(Cpu* c) {
+    if (!cheats::menu_enabled()) return f_028C95EC_orig(c);
+    for (int i = 0; i < cheats::kCount; i++) cheat_rows()[size_t(i)].current = i == cheats::kMoney ? 0 : cheats::level(i);
+    build_page(c, g_cheatsPage, f_028C95EC_orig);
+}
+
+// UI::ListBox::EndUpdate(): while one of the two pages is built, the port's rows go in first; and the settings page's CHEATS
 extern "C" void hook_02761FB4(Cpu* c) {
-    if (t_building && !t_listBox) {
+    if (Page* page = t_building; page && !t_added) {
         const uint32_t box = c->r[3];
-        t_listBox = box;
+        page->box = box;
         const bool de = german();
-        for (size_t i = 0; i < settings().size() && i < 8; i++) {
-            if (!g_rowTags[i]) g_rowTags[i] = mem_default_alloc(16, 16);
-            if (!g_rowTags[i]) return f_02761FB4_orig(c);
-            const Setting& st = settings()[i];
-            guest_call(c, kAddItem, {box, wide(de ? st.de : st.en), g_rowTags[i], kCyclerStyle});
-            g_rowsAdded++;
+        std::vector<Setting>& rows = page->rows();
+        for (size_t i = 0; i < rows.size(); i++) {
+            if (page->tags[i]) continue;
+            page->tags[i] = mem_default_alloc(16, 16);
+            if (!page->tags[i]) return f_02761FB4_orig(c);
+            st32(page->tags[i], kNoOption);
         }
+        if (page == &g_cheatsPage && guest_call(c, kGetGameMode) != kHub) guest_call(c, kClearItems, {box});
+        for (size_t i = 0; i < rows.size(); i++)
+            guest_call(c, kAddItem, {box, wide(de ? rows[i].de : rows[i].en), page->tags[i], kCyclerStyle});
+        t_added = true;
         c->r[3] = box;
+    } else if (c->lr == kSettingsEndUpdate && cheats::menu_enabled()) {
+        const uint32_t box = c->r[3], lr = c->lr;
+        const uint32_t mode = guest_call(c, kGetGameMode);
+        static uint32_t option = 0;
+        if (!option && (option = mem_default_alloc(16, 16))) st32(option, kExtrasOption);
+        if (option && (mode < 6 || mode > 10)) guest_call(c, kAddItem, {box, wide("CHEATS"), option, kButtonStyle});  // (not in Spies vs. Mercs)
+        c->r[3] = box;
+        c->lr = lr;
     }
     f_02761FB4_orig(c);
 }
@@ -246,11 +323,11 @@ extern "C" void hook_02761FB4(Cpu* c) {
 extern "C" void hook_02789464(Cpu* c) {
     const uint32_t cycler = c->r[3];
     f_02789464_orig(c);
-    after_change(cycler);
+    after_change(c, cycler);
 }
 
 extern "C" void hook_027893C8(Cpu* c) {
     const uint32_t cycler = c->r[3];
     f_027893C8_orig(c);
-    after_change(cycler);
+    after_change(c, cycler);
 }

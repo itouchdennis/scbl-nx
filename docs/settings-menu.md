@@ -24,3 +24,12 @@ Rows: Calibrate, Interaction Markers, Tutorial Messages, Scoring Feedback, Cross
   the port reads +0x24C itself each frame and applies a change).
 - Settings persist in env.txt (the line is rewritten), and apply at once where the runtime allows (FPS counter,
   30/60 fps, dynamic resolution); others (shadow size) at the next start, said in the row's text.
+
+## The cheats (SCBL_CHEATS=1, 2026-12-23)
+- The settings page gets a button row "CHEATS" (style 0x0D, user data: the address of option number 0x1A, by which
+  `PerformPauseOption` 028C9AE0 opens the Extras page). It is added in the `ListBox::EndUpdate` hook, known by the return
+  address 028C706C in `SetupScreenSettings`.
+- `SetupScreenExtras` 028C95EC is hooked like Video and UI. In a mission the game's own rows are cleared first (the game
+  offers Extras only on the plane); on the plane its five rows stay, eleven with the cheats'.
+- What each cheat sets in the game: the head of `runtime/src/scbl/cheats.cpp`.
+- A row's user data is read as an option number when A is pressed on it: the port's rows hold one that does not exist.

@@ -43,3 +43,6 @@
 # (scbl-nx) UObject::~UObject and the garbage collector's list insert (TArray<UObject*>::AddItem): references to freed objects (SCBL_GC_CHECK): runtime/src/scbl/gc.cpp
 02119AF0
 02126FC4
+# (scbl-nx) ACharacterControl::Tick and UI::ScenePause::SetupScreenExtras: the cheats and their rows (SCBL_CHEATS): runtime/src/scbl/cheats.cpp, settings_menu.cpp
+02E018F4
+028C95EC

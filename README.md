@@ -161,6 +161,25 @@ rows, are the port's:
 Change a value with left / right, as any row of the game's; it applies at once and is saved to `env.txt` (below).
 The shadow size is an `env.txt` option only (it applies at the next start).
 
+### Cheats
+
+**New and experimental:** tried only briefly on a PC, not yet on the console. Reports are welcome as an
+[issue](https://github.com/itouchdennis/scbl-nx/issues).
+
+Off by default. Put the line `SCBL_CHEATS=1` into `env.txt` (below) and start the game again. The pause menu then has a new
+entry **Settings > CHEATS**:
+
+| Row | Values | |
+|---|---|---|
+| Invincible | off / on | Sam takes no damage |
+| Invisible | off / on | enemies do not see Sam; a mission's scripted scenes may still expect them to |
+| Ammo | normal / unlimited / no reloading | |
+| Gadgets always full | off / on | used gadgets of your loadout come back after a few seconds |
+| Execute always ready | off / on | Mark & Execute without filling the gauge first |
+| Money +100,000 | no / yes | each change to "yes" gives the money once. **It stays in your save**: copy the save first if you may want it back |
+
+All of them are off again at every start of the game. They act in the story and co-op missions, not in Spies vs. Mercs.
+
 ### Options (env.txt)
 
 Options go into the text file **`sdmc:/switch/scbl/env.txt`** on the SD card (create it if it is not there): one
@@ -189,7 +208,8 @@ SCBL_SHOW_FPS=1
 | `SCBL_AUDOUT_FRAMES` | `64` to `1024` | `128` | Size of each of the console's four output buffers (48 kHz frames). Raise it (e.g. `256`) if the sound crackles; each step adds latency. |
 | `SCBL_NATIVE_MOPP` | `1`, `0`, `check` | `1` | Havok's collision tree queries (MOPP) as native code (less CPU load in fights and busy rooms). `0`: the game's own code; `check`: runs both and logs any difference. |
 | `SCBL_GC_WAIT` | `1`, `0` | `1` | The game's garbage collector waits for its helper thread (it should, but does not in the original: crashes after parts of a level were unloaded). `0`: as in the original. |
-| `SCBL_INVINCIBLE` | `0`, `1` | `0` (off) | The player takes no damage (a test aid). |
+| `SCBL_INVINCIBLE` | `0`, `1` | `0` (off) | The player takes no damage, from the start and without the menu. |
+| `SCBL_CHEATS` | `0`, `1` | `0` (off) | Cheats in the pause menu, see [Cheats](#cheats). |
 | `SCBL_STATS` | `0`, `1` | `0` (off) | For bug reports: statistics in the log every 5 seconds. |
 | `SCBL_PROFILE` | seconds, e.g. `20` | off | For bug reports: pressing both sticks in (L3+R3) for a second records a CPU profile of that many seconds into `logs/`. Without it, L3+R3 records two frames and their pictures into `captures/`. |
 
