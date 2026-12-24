@@ -1,0 +1,14 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "Tom Clancy's Splinter Cell: Blacklist",
+  "wikidata": "Q1955277",
+  "system": "Wii U",
+  "type": "recomp",
+  "project": "scbl-nx",
+  "status": "in-progress",
+  "targets": [
+    "Switch"
+  ],
+  "toolchain": "SwitchWakerHD",
+  "notes": "Unofficial Nintendo Switch homebrew port. Source and build scripts only: no game files, no prebuilt binaries. You build it yourself from your own legally acquired copy of the game."
+}
